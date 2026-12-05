@@ -1,0 +1,17 @@
+.DS_Store
+._*
+build/
+node_modules/
+.wrangler/
+.cloudflare/
+*.app/
+*.dmg
+*.zip
+*.p12
+*.pem
+*.key
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+HostedPilotConfig.plist

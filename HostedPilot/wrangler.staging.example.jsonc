@@ -1,0 +1,17 @@
+{
+  "name": "tockpin-hosted-pilot-staging",
+  "main": "./build/worker.mjs",
+  "no_bundle": true,
+  "compatibility_date": "2026-08-05",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
+  "vars": {
+    "PILOT_ORIGIN": "https://tockpin-hosted-pilot-staging.YOUR-APPROVED-SUBDOMAIN.workers.dev",
+    "PILOT_CALLBACKS": "https://chatgpt.com/connector_platform_oauth_redirect"
+  },
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "NEW-STAGING-ONLY-KV-ID" }],
+  "durable_objects": { "bindings": [{ "name": "ENROLLMENTS", "class_name": "HostedEnrollment" }] },
+  "migrations": [{ "tag": "pilot-v1", "new_sqlite_classes": ["HostedEnrollment"] }]
+}

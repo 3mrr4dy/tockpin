@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Tockpin</string>
+	<key>CFBundleExecutable</key>
+	<string>DeskTempo</string>
+	<key>CFBundleIconFile</key>
+	<string>DeskTempo.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.amrrady.desktempo</string>
+	<key>CFBundleName</key>
+	<string>Tockpin</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2.55</string>
+	<key>CFBundleVersion</key>
+	<string>61</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>CFBundleURLTypes</key>
+	<array><dict>
+		<key>CFBundleURLName</key><string>com.amrrady.tockpin.remote</string>
+		<key>CFBundleURLSchemes</key><array><string>tockpin</string></array>
+	</dict></array>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Tockpin adds your timers to Apple Reminders so you can receive reminders on your other Apple devices.</string>
+</dict>
+</plist>
