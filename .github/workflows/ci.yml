@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "refactor/**", "fix/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac-app:
+    name: macOS app build and model tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./build.sh
+      - name: Model tests
+        run: ./test.sh
+
+  remote-mcp:
+    name: Remote MCP and hosted pilot tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install
+        working-directory: RemoteMCP
+        run: npm ci
+      - name: Remote MCP tests
+        working-directory: RemoteMCP
+        run: npm test
+      - name: Hosted pilot tests
+        working-directory: HostedPilot
+        run: node --test pilot.test.mjs test/*.test.mjs
