@@ -4,11 +4,19 @@ import LocalAuthentication
 import Security
 import SwiftUI
 
+// The hosted service is the default way to connect an assistant. A release names it with the
+// TockpinHostedOrigin key in Info.plist; a private pilot build can still bundle HostedPilotConfig.plist
+// with an invite. With neither, only the self-hosted option is shown.
 private struct HostedConfig: Decodable {
     let origin: URL
-    let pilotInvite: String
+    let pilotInvite: String?
 
     private enum CodingKeys: CodingKey { case origin, pilotInvite }
+
+    init(origin: URL, pilotInvite: String?) {
+        self.origin = origin
+        self.pilotInvite = pilotInvite
+    }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -17,15 +25,20 @@ private struct HostedConfig: Decodable {
         } else {
             origin = try values.decode(URL.self, forKey: .origin)
         }
-        pilotInvite = try values.decode(String.self, forKey: .pilotInvite)
+        pilotInvite = try values.decodeIfPresent(String.self, forKey: .pilotInvite)
     }
 
     @MainActor static func bundled() -> Self? {
-        guard let file = Bundle.main.url(forResource: "HostedPilotConfig", withExtension: "plist"),
-              let data = try? Data(contentsOf: file), let config = try? PropertyListDecoder().decode(Self.self, from:data),
-              RemoteConnection.serverOrigin(config.origin.absoluteString) == config.origin,
-              config.pilotInvite.matchesHostedHex else { return nil }
-        return config
+        if let file = Bundle.main.url(forResource: "HostedPilotConfig", withExtension: "plist"),
+           let data = try? Data(contentsOf: file), let config = try? PropertyListDecoder().decode(Self.self, from:data),
+           RemoteConnection.serverOrigin(config.origin.absoluteString) == config.origin,
+           config.pilotInvite?.matchesHostedHex ?? true {
+            return config
+        }
+        guard let text = Bundle.main.object(forInfoDictionaryKey: "TockpinHostedOrigin") as? String,
+              let origin = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              RemoteConnection.serverOrigin(origin.absoluteString) == origin else { return nil }
+        return HostedConfig(origin: origin, pilotInvite: nil)
     }
 }
 
@@ -53,7 +66,10 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
         let origin: URL
         let id: String
         let token: String
+        var client: String? = nil
     }
+    /// Assistants the hosted service can name in a consent. The name is signed with the approval.
+    static let assistants: Set<String> = ["ChatGPT", "Claude"]
     private struct Pending {
         let id: String
         let poll: String
@@ -163,7 +179,8 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
             for _ in 0..<200 where waiting && pending?.id == id {
                 if let data = try? await post(endpoint(config.origin,id,"poll"),token:poll,data:[String:String]()),
                    let consent = try? JSONDecoder().decode(Poll.self,from:data).consent,
-                   consent.isValid(audience:config.origin.absoluteString,client:"ChatGPT",localKey:key.publicHex,now:now) {
+                   Self.assistants.contains(consent.client),
+                   consent.isValid(audience:config.origin.absoluteString,client:consent.client,localKey:key.publicHex,now:now) {
                     present = consent
                     status = "Approve the connection on this Mac."
                     onConsent?()
@@ -193,7 +210,7 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
         do {
             var payload:[String:AnyCodableValue] = ["approve":.bool(approved)]
             if approved {
-                payload["proof"] = .string(try request.key.approve(consent,audience:config.origin.absoluteString,client:"ChatGPT",now:now).proof)
+                payload["proof"] = .string(try request.key.approve(consent,audience:config.origin.absoluteString,client:consent.client,now:now).proof)
             }
             guard let response = try await post(endpoint(config.origin,request.id,"decision"),token:request.poll,data:payload) else {
                 throw URLError(.userAuthenticationRequired)
@@ -204,7 +221,7 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
                 guard let token = (try JSONDecoder().decode([String:String].self,from:response))["token"], token.matchesHostedHex else {
                     throw URLError(.badServerResponse)
                 }
-                let saved = Saved(origin:config.origin,id:request.id,token:token)
+                let saved = Saved(origin:config.origin,id:request.id,token:token,client:consent.client)
                 storedAccount = try? saveNew(saved)
                 storedLinkIsTemporary = storedAccount == nil
                 canRestoreSavedLink = false
@@ -243,14 +260,17 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
         } catch { status = "Couldn’t confirm disconnection. Try again." }
     }
 
+    private func connectedStatus(_ saved: Saved) -> String {
+        storedLinkIsTemporary ? "Connected for this session only" : "Connected to \(saved.client ?? "your assistant")"
+    }
     private var now: Int64 { Int64(Date().timeIntervalSince1970*1000) }
     private func endpoint(_ origin: URL,_ id: String,_ action: String) -> URL {
         origin.appendingPathComponent("pair").appendingPathComponent(id).appendingPathComponent(action)
     }
-    private func post<T: Encodable>(_ url: URL,token: String,data: T) async throws -> Data? {
+    private func post<T: Encodable>(_ url: URL,token: String?,data: T) async throws -> Data? {
         var request = URLRequest(url:url,timeoutInterval:10)
         request.httpMethod = "POST"
-        request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
+        if let token { request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization") }
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.httpBody = try JSONEncoder().encode(data)
         let (bytes,response) = try await session.data(for:request)
@@ -292,7 +312,7 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
                 }
                 guard self.generation == generation,!Task.isCancelled else { return }
                 opened = true
-                self.status = "Mac online · waiting for ChatGPT"
+                self.status = "Mac online · waiting for \(saved.client ?? "your assistant")"
                 let handshake = Task { [weak self] in
                     for attempt in 0..<60 {
                         guard let self, self.generation == generation, !Task.isCancelled else { return }
@@ -300,11 +320,11 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
                                                            token:saved.token,data:[String:String]()),
                            let state = try? JSONDecoder().decode(LinkState.self,from:bytes), state.assistantConnected {
                             guard self.generation == generation, !Task.isCancelled else { return }
-                            self.status = self.storedLinkIsTemporary ? "Connected for this session only" : "Connected to ChatGPT"
+                            self.status = self.connectedStatus(saved)
                             return
                         }
                         if attempt == 59 {
-                            self.status = "ChatGPT connection not confirmed"
+                            self.status = "\(saved.client ?? "Assistant") connection not confirmed"
                             return
                         }
                         try? await Task.sleep(for:.seconds(2))
@@ -316,7 +336,7 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
                           self.generation == generation,!Task.isCancelled,
                           let command = try? JSONDecoder().decode(RemoteReminderCommand.self,from:Data(text.utf8)),
                           let reply = self.apply?(command) else { continue }
-                    self.status = self.storedLinkIsTemporary ? "Connected for this session only" : "Connected to ChatGPT"
+                    self.status = self.connectedStatus(saved)
                     let bytes = try JSONEncoder().encode(reply)
                     try await socket.send(.string(String(decoding:bytes,as:UTF8.self)))
                 }

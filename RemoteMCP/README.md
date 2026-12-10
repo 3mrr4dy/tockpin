@@ -16,7 +16,7 @@ Set `SETUP_SECRET` in the Worker dashboard as a **Secret**, not a plain variable
 
 1. If you are deploying a new server, open **Tockpin → Settings → MCP → Set Up → Setting up a new server?**, then use **Generate & Copy Setup Key**. Paste that key into the Cloudflare deployment secret field for `SETUP_SECRET`. This requires no local Node installation, command, or repo edit when the deploy template is available. The public deploy template still needs an authorized public repository and a dashboard dry run.
 2. In Tockpin, enter your Worker address and setup key, then click **Connect This Mac**. The app sends the key only to that HTTPS origin and keeps only its separate device credential in Keychain. Pairing another Mac replaces the current one. Older servers can still use **Browser setup**.
-3. When the Mac shows **Connected**, use **Copy MCP Link** and add it in your assistant. Sign in normally and grant only the permissions you want. Existing clients need fresh consent to get the optional cancellation permission.
+3. When the Mac shows **Connected**, use **Copy MCP Link** and add it in your assistant. On the approval page, choose the permissions you want and enter the setup key. That browser then remembers you for 30 days, so connecting another assistant doesn’t ask for the key again. Existing clients need fresh consent to get the optional cancellation permission.
 4. Try checking Mac status first. No commands queue offline; an unconfirmed write is not permission to retry. Confirm by reading active timers or checking Tockpin on the Mac.
 5. **Disconnect** removes the local credential. **Unpair current Mac** on the server setup page revokes it remotely.
 

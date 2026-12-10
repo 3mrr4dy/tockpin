@@ -1,0 +1,21 @@
+// Production configuration for the hosted Tockpin service. Copy to wrangler.jsonc and replace the placeholders.
+// Leave PILOT_INVITE unset so anyone with Tockpin can connect; set it as a secret to run a private pilot instead.
+{
+  "name": "tockpin-hosted",
+  "main": "./build/worker.mjs",
+  "no_bundle": true,
+  "compatibility_date": "2026-08-05",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "YOUR-HOSTED-DOMAIN", "custom_domain": true }],
+  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
+  "vars": {
+    "PILOT_ORIGIN": "https://YOUR-HOSTED-DOMAIN",
+    "PILOT_CALLBACKS": "https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
+  },
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "NEW-PRODUCTION-KV-ID" }],
+  "durable_objects": { "bindings": [{ "name": "ENROLLMENTS", "class_name": "HostedEnrollment" }] },
+  "migrations": [{ "tag": "pilot-v1", "new_sqlite_classes": ["HostedEnrollment"] }],
+  "ratelimits": [{ "name": "PAIR_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }]
+}

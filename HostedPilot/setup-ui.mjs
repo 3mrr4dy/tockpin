@@ -44,7 +44,7 @@ export const setupScript = `(() => {
         body:JSON.stringify(fields), cache:"no-store"});
       if (result.status === 204) {
         stopped = true;
-        hint.textContent = "Returning to ChatGPT…";
+        hint.textContent = "Returning to " + (approval.dataset?.assistant || "your assistant") + "…";
         approval.requestSubmit();
         return;
       }

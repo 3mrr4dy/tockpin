@@ -26,6 +26,17 @@ const room = (env,id) => env.ENROLLMENTS.getByName(id);
 const post = (stub,path,data) => stub.fetch("https://tockpin.internal"+path,{
   method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}
 });
+// Assistants the hosted service accepts, by OAuth callback. PILOT_CALLBACKS can only narrow this list.
+const ASSISTANTS = {
+  "https://chatgpt.com/connector_platform_oauth_redirect": "ChatGPT",
+  "https://claude.ai/api/mcp/auth_callback": "Claude",
+  "https://claude.com/api/mcp/auth_callback": "Claude",
+};
+const callbacks = env => (env.PILOT_CALLBACKS ?? "").split(",").map(v=>v.trim()).filter(v=>ASSISTANTS[v]);
+const callbackOrigins = env => [...new Set(callbacks(env).map(v=>new URL(v).origin))].join(" ");
+// Without PILOT_INVITE, anyone with Tockpin can start a connection (public mode). Unapproved
+// requests expire after 10 minutes. An optional PAIR_LIMITER rate-limit binding caps starts per address.
+const openEnrollment = env => !env.PILOT_INVITE;
 const bearer = req => req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
 const cookieValue = req => req.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-tockpin-pilot=([a-f0-9]{64})\.([a-f0-9]{64})(?:;|$)/);
 async function input(req) {
@@ -43,17 +54,22 @@ async function input(req) {
   try { return JSON.parse(data+decoder.decode()); } catch { return null; }
 }
 const asset = (content,type) => new Response(content,{headers:{...http,"Content-Type":type}});
-const approvalForm = (handle,client) => '<form id="approval" method="post" action="/authorize">'+
+const approvalForm = (handle,client,assistant="your assistant") => '<form id="approval" method="post" action="/authorize" data-assistant="'+esc(assistant)+'">'+
   '<input type="hidden" name="handle" value="'+esc(handle)+'"><input type="hidden" name="client" value="'+esc(client)+'">'+
-  '<noscript><button type="submit">Return to ChatGPT</button></noscript></form><script src="/setup.js"></script>';
+  '<noscript><button type="submit">Return to '+esc(assistant)+'</button></noscript></form><script src="/setup.js"></script>';
 
 const defaultHandler = {
   async fetch(req,env) {
     const url = new URL(req.url), origin = url.origin, method = req.method;
-    if (url.pathname === "/health" && method === "GET") return Response.json({status:"ok",mode:"private-pilot"},{headers:http});
+    if (url.pathname === "/health" && method === "GET") return Response.json({status:"ok",mode:openEnrollment(env) ? "public" : "private-pilot"},{headers:http});
     if (url.pathname === "/pair/start" && method === "POST") {
-      const pilot = bearer(req);
-      if (!validSecret(env.PILOT_INVITE) || !pilot || !equalDigest(await digest(pilot),await digest(env.PILOT_INVITE))) return fail();
+      if (openEnrollment(env)) {
+        const address = req.headers.get("CF-Connecting-IP") ?? "unknown";
+        if (env.PAIR_LIMITER && !(await env.PAIR_LIMITER.limit({key:address})).success) return fail(429);
+      } else {
+        const pilot = bearer(req);
+        if (!validSecret(env.PILOT_INVITE) || !pilot || !equalDigest(await digest(pilot),await digest(env.PILOT_INVITE))) return fail();
+      }
       const data = await input(req);
       if (!data) return fail(400);
       const id = randomSecret();
@@ -65,16 +81,20 @@ const defaultHandler = {
     if (method === "GET" && url.pathname === "/setup.js") return asset(setupScript,"application/javascript; charset=utf-8");
     if (url.pathname === "/pair" && method === "GET") {
       const existing = Boolean(cookieValue(req));
-      return page('<h1>Connect ChatGPT</h1><p id="pair-message"'+(existing?" hidden":"")+'>Start this setup from Tockpin on your Mac.</p>'+
-        '<section id="next"'+(existing?"":" hidden")+'><p>Link ChatGPT to Tockpin. No Tockpin account required.</p>'+
-        '<ol><li><span><strong>Copy the server link.</strong></span></li>'+
-        '<li><span><strong>Add Tockpin in ChatGPT.</strong> In Plugins, choose to add a custom MCP server. Name it Tockpin, paste the link, select OAuth, and connect.</span></li>'+
-        '<li><span><strong>Approve on your Mac.</strong> Tockpin will show the request. After you approve, this browser returns to ChatGPT.</span></li></ol>'+
-        '<div class="link"><input id="mcp-url" aria-label="MCP server URL" readonly value="'+esc(origin+"/mcp")+
+      const names = [...new Set(callbacks(env).map(v=>ASSISTANTS[v]))];
+      const opens = {ChatGPT:['https://chatgpt.com/plugins','Open ChatGPT'],Claude:['https://claude.ai/settings/connectors','Open Claude']};
+      const where = {ChatGPT:'In ChatGPT, open Plugins and add a custom MCP server with OAuth.',
+        Claude:'In Claude, open Settings, then Connectors, and add a custom connector.'};
+      return page('<h1>Connect your assistant</h1><p id="pair-message"'+(existing?" hidden":"")+'>Start this setup from Tockpin on your Mac.</p>'+
+        '<section id="next"'+(existing?"":" hidden")+'><p>Link '+esc(names.join(" or ") || "your assistant")+' to Tockpin. No account needed.</p>'+
+        '<ol><li><span><strong>Copy the link.</strong></span></li>'+
+        '<li><span><strong>Add Tockpin in your assistant.</strong> Name it Tockpin and paste the link. '+names.map(n=>esc(where[n])).join(" ")+'</span></li>'+
+        '<li><span><strong>Approve on your Mac.</strong> Tockpin shows the request. After you approve, this browser returns to your assistant.</span></li></ol>'+
+        '<div class="link"><input id="mcp-url" aria-label="Tockpin link" readonly value="'+esc(origin+"/mcp")+
         '"><button id="copy" type="button">Copy link</button></div>'+
         '<p aria-live="polite" class="hint" id="copy-state"></p>'+
-        '<a class="primary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT Plugins</a>'+
-        '<footer>Use the same browser for both steps. Timer history stays on your Mac.</footer></section><script src="/setup.js"></script>',{script:true});
+        names.map(n=>'<a class="primary" href="'+opens[n][0]+'" target="_blank" rel="noopener noreferrer">'+opens[n][1]+'</a> ').join("")+
+        '<footer>Use this same browser for every step. Timer history stays on your Mac.</footer></section><script src="/setup.js"></script>',{script:true});
     }
     if (url.pathname === "/pair/browser" && method === "POST") {
       if (req.headers.get("origin") !== origin) return fail();
@@ -116,10 +136,10 @@ const defaultHandler = {
     try {
       if (method === "GET") {
         const pending = await api.parseAuthRequest(req);
-        const allowed = (env.PILOT_CALLBACKS ?? "").split(",").map(v=>v.trim());
         if (pending.responseType !== "code" || pending.codeChallengeMethod !== "S256" ||
             !pending.codeChallenge || !pending.state || pending.resource !== origin+"/mcp" ||
-            !allowed.includes(pending.redirectUri)) return fail();
+            !callbacks(env).includes(pending.redirectUri)) return fail();
+        const assistant = ASSISTANTS[pending.redirectUri];
         const scopes = SCOPES.filter(s=>pending.scope.includes(s));
         if (scopes.length === 0) return fail();
         const requestHash = await hash(url.search);
@@ -132,11 +152,11 @@ const defaultHandler = {
           if (resumed.status !== 404) return page("<h1>Restart from Tockpin</h1><p>This connection request is different or expired. Start a new request from your Mac.</p>",{status:403});
           ({handle,headers} = await api.beginConsent(pending));
           if (!(await post(stub,"/attach",{id,claim,handle,handleHash:await hash(handle),requestHash,
-            oauthClientID:pending.clientId,client:"ChatGPT",scopes,audience:origin})).ok) return fail();
+            oauthClientID:pending.clientId,client:assistant,scopes,audience:origin})).ok) return fail();
         }
         return page('<h1>Approve on your Mac</h1><p>Tockpin opened a permission request. Approve or decline it there.</p>'+
-          '<p id="wait-hint" class="hint" role="status">Waiting for your Mac. This page will return to ChatGPT automatically.</p>'+
-          approvalForm(handle,pending.clientId),{headers,callbackOrigin:new URL(pending.redirectUri).origin,script:true});
+          '<p id="wait-hint" class="hint" role="status">Waiting for your Mac. This page will return to '+esc(assistant)+' automatically.</p>'+
+          approvalForm(handle,pending.clientId,assistant),{headers,callbackOrigin:new URL(pending.redirectUri).origin,script:true});
       }
       if (method === "POST" && req.headers.get("origin") === origin &&
           req.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) {
@@ -156,7 +176,7 @@ const defaultHandler = {
         if (!handle || !client) return fail(400);
         const result = await post(room(env,id),"/finish",{handleHash:await hash(handle),oauthClientID:client});
         if (!result.ok) return page('<h1>Waiting for your Mac</h1><p id="wait-hint" role="status">Approve in Tockpin. If the request expired, start again.</p>'+
-          approvalForm(handle,client),{status:409,callbackOrigin:new URL((env.PILOT_CALLBACKS ?? "").split(",")[0]).origin,script:true});
+          approvalForm(handle,client),{status:409,callbackOrigin:callbackOrigins(env),script:true});
         const {approved,scopes} = await result.json();
         const allowedScopes = [...scopes,"offline_access"];
         if (!approved) {

@@ -25,6 +25,9 @@
 		<key>CFBundleURLName</key><string>com.amrrady.tockpin.remote</string>
 		<key>CFBundleURLSchemes</key><array><string>tockpin</string></array>
 	</dict></array>
+	<!-- HTTPS origin of the hosted Tockpin service (no path). Leave empty to offer only self-hosted. -->
+	<key>TockpinHostedOrigin</key>
+	<string></string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSRemindersFullAccessUsageDescription</key>

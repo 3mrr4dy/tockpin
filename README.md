@@ -7,7 +7,7 @@
 
   <a href="#build-from-source">Build from source</a> ·
   <a href="#how-it-works">How it works</a> ·
-  <a href="#optional-mcp">Optional MCP</a>
+  <a href="#connect-chatgpt-or-claude">Connect ChatGPT or Claude</a>
 </div>
 
 ## How it works
@@ -32,11 +32,13 @@ open build/Tockpin.app
 
 The build generates the app icon and sound assets from source and signs the bundle for local use. It doesn't need an MCP server or account. Run the native model tests with `./test.sh`.
 
-## Optional MCP
+## Connect ChatGPT or Claude
 
-The self-hosted Cloudflare Worker in `RemoteMCP/` lets an authorized assistant check whether your Mac is online, create reminders, list active timers, and cancel a reminder. Pair it from **Settings → MCP → Self-hosted** using your own endpoint and setup key. The app must be running to receive remote requests.
+Open **Settings → MCP** and click **Connect…**. Tockpin opens your browser with a link to add in ChatGPT or Claude. When your assistant connects, approve the request on your Mac. There is no account, server or key to set up, and the app must be running to receive requests.
 
-Timers and history are stored on the Mac. When you enable MCP, the relay handles the commands and responses needed for the actions you authorize. The public checkout does not contain a hosted endpoint, invite, or live credentials.
+Your assistant can check whether your Mac is online, start reminders, list active timers and cancel a reminder you choose. Timers and history stay on the Mac; the service only passes along the commands you allow.
+
+**Advanced:** to use your own server instead, open **Advanced · use your own server** in the same settings and follow the [self-hosted guide](RemoteMCP/README.md). The hosted service itself is in [`HostedPilot/`](HostedPilot/README.md).
 
 ## Project layout
 
@@ -46,6 +48,6 @@ Timers and history are stored on the Mac. When you enable MCP, the relay handles
 | `Resources/` | App artwork and the bundled icon set |
 | `Tests/` | Native model tests and development checks |
 | `RemoteMCP/` | Self-hosted Worker source, tests and [deploy guide](RemoteMCP/README.md) |
-| `HostedPilot/` | Experimental hosted pairing and relay source, with tests |
+| `HostedPilot/` | Hosted service behind one-click Connect, with tests and [deploy guide](HostedPilot/README.md) |
 
 The bundled [Hugeicons](https://hugeicons.com/) artwork retains its [upstream license](Resources/Hugeicons/LICENSE).

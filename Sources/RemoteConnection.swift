@@ -288,18 +288,22 @@ struct RemoteSettings: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Connect an assistant").font(.title3.weight(.semibold))
-                Text("Start and manage Tockpin reminders from your assistant.")
+                Text(hosted.available ? "Start and manage Tockpin reminders from ChatGPT or Claude."
+                     : "Start and manage Tockpin reminders from your assistant.")
                     .foregroundStyle(.secondary)
             }
-            VStack(spacing: 0) {
-                ForEach(AssistantClient.allCases) { assistant in
-                    if assistant != .chatGPT { Divider().padding(.leading, 54) }
-                    assistantRow(assistant)
-                }
+            if hosted.available {
+                hostedCard
+            } else {
+                assistantList
             }
-            .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
-            DisclosureGroup("Self-hosted · use your own server", isExpanded: $form.showSelfHosted) {
+            DisclosureGroup(hosted.available ? "Advanced · use your own server" : "Self-hosted · use your own server",
+                            isExpanded: $form.showSelfHosted) {
             VStack(alignment: .leading, spacing: 12) {
+                if hosted.available {
+                    Text("Run your own Cloudflare Worker instead of the Tockpin service. Connect this Mac to it first, then set up your assistant with its link.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("This Mac").font(.headline)
@@ -307,7 +311,7 @@ struct RemoteSettings: View {
                             .font(.subheadline)
                             .foregroundStyle(ready ? Color.green : Color.secondary)
                         if ready {
-                            Text("Set up your assistant separately above.")
+                            Text(hosted.available ? "Now set up your assistant below." : "Now set up your assistant above.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -366,6 +370,9 @@ struct RemoteSettings: View {
                     }
                     .font(.callout)
                 }
+                if hosted.available {
+                    assistantList
+                }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -392,6 +399,53 @@ struct RemoteSettings: View {
                 .interactiveDismissDisabled()
         }
         .onChange(of: connection.origin) { _, _ in form.copiedEndpoint = false }
+        .onAppear { if !hosted.available { form.showSelfHosted = true } }
+    }
+
+    /// The default path: one click, using the Tockpin service. The Mac approves the assistant itself.
+    private var hostedCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: hosted.paired ? "checkmark.circle.fill" : "link")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(hosted.paired ? Color.green : Color.primary)
+                .frame(width: 32, height: 32)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("ChatGPT or Claude").font(.body.weight(.semibold))
+                Text(hosted.status == "Not connected" ? "One click. No server or account needed." : hosted.status)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if hosted.paired {
+                Button("Disconnect") { Task { await hosted.disconnect() } }
+                    .disabled(hosted.waiting)
+            } else if hosted.waiting {
+                Button("Cancel") { hosted.cancelWaiting() }
+            } else {
+                Button("Connect…") { Task { await hosted.begin() } }
+                    .buttonStyle(.borderedProminent)
+            }
+            if hosted.canRestoreSavedLink {
+                Menu {
+                    Button("Restore previous connection…") { hosted.restore(interactive: true) }
+                } label: { Image(systemName: "ellipsis").accessibilityLabel("More connection options") }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var assistantList: some View {
+        VStack(spacing: 0) {
+            ForEach(AssistantClient.allCases) { assistant in
+                if assistant != .chatGPT { Divider().padding(.leading, 54) }
+                assistantRow(assistant)
+            }
+        }
+        .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func assistantRow(_ assistant: AssistantClient) -> some View {
@@ -408,35 +462,12 @@ struct RemoteSettings: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(assistant.title).font(.body.weight(.semibold))
-                Text(assistant == .chatGPT && hosted.available ? hosted.status : assistant.summary)
+                Text(assistant.summary)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if assistant == .chatGPT && hosted.available {
-                if hosted.paired {
-                    Button("Disconnect") { Task { await hosted.disconnect() } }
-                        .disabled(hosted.waiting)
-                } else if hosted.waiting {
-                    Button("Cancel") { hosted.cancelWaiting() }
-                } else {
-                    Button("Connect…") { Task { await hosted.begin() } }
-                        .buttonStyle(.borderedProminent)
-                }
-                if connection.origin != nil || hosted.canRestoreSavedLink {
-                    Menu {
-                        if hosted.canRestoreSavedLink {
-                            Button("Restore previous connection…") { hosted.restore(interactive:true) }
-                        }
-                        if connection.origin != nil {
-                            Button("Connect ChatGPT to my server…") { form.assistant = .chatGPT }
-                        }
-                    } label: { Image(systemName: "ellipsis").accessibilityLabel("More ChatGPT options") }
-                    .menuStyle(.borderlessButton).fixedSize()
-                }
-            } else {
-                Button(assistant == .other ? "MCP Link…" : "Set Up…") { form.assistant = assistant }
-                    .accessibilityLabel("Set up \(assistant.title)")
-            }
+            Button(assistant == .other ? "MCP Link…" : "Set Up…") { form.assistant = assistant }
+                .accessibilityLabel("Set up \(assistant.title)")
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 9)

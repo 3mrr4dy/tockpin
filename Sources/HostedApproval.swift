@@ -66,9 +66,9 @@ struct HostedApprovalView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 19) {
-            Label("Connect ChatGPT to this Mac", systemImage: "link.circle.fill")
+            Label("Connect \(consent.client) to this Mac", systemImage: "link.circle.fill")
                 .font(.title2.weight(.semibold))
-            Text("Allow ChatGPT to use these Tockpin controls on this Mac?")
+            Text("Allow \(consent.client) to use these Tockpin controls on this Mac?")
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 11) {
                 ForEach(consent.permissionLabels, id: \.self) { permission in

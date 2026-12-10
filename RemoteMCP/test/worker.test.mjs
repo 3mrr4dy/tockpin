@@ -65,14 +65,18 @@ test("OAuth, pair-once, and MCP delivery through a real Cloudflare-compatible ru
     const {client_id} = await registration.json();
     const verifier = randomSecret();
     const challenge = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))).toString("base64url");
-    const auth = await send("/authorize?" + new URLSearchParams({client_id,redirect_uri:cb,response_type:"code",
-      scope:"timers:create timers:read timers:cancel",resource:origin + "/mcp",code_challenge:challenge,code_challenge_method:"S256",state:"test-state"}));
+    const authQuery = "/authorize?" + new URLSearchParams({client_id,redirect_uri:cb,response_type:"code",
+      scope:"timers:create timers:read timers:cancel",resource:origin + "/mcp",code_challenge:challenge,code_challenge_method:"S256",state:"test-state"});
+    const auth = await send(authQuery);
     const html = await auth.text();
     assert.equal(auth.status,200,html);
     assert.equal(auth.headers.get("Referrer-Policy"),"same-origin");
     assert.match(auth.headers.get("Content-Security-Policy"), /form-action 'self' https:\/\/chatgpt\.com;/);
     const handle = html.match(/name="handle" value="([^"]+)"/)?.[1];
     assert.ok(handle);
+    assert.match(html,/name="secret"/);
+    assert.match(html,/Start reminders/);
+    assert.doesNotMatch(html,/connector_platform_oauth_redirect/);
     const cookie = auth.headers.get("Set-Cookie").split(";")[0];
     const allowedForm = form({handle,choice:"approve",secret:setup,scope:"timers:create"},{Cookie:cookie});
     allowedForm.body += "&scope=timers%3Aread";
@@ -82,6 +86,20 @@ test("OAuth, pair-once, and MCP delivery through a real Cloudflare-compatible ru
     const callback = new URL(allowed.headers.get("Location"));
     assert.equal(callback.origin + callback.pathname, cb);
     assert.equal(callback.searchParams.get("state"),"test-state");
+    const remember = allowed.headers.getSetCookie().find(c => c.startsWith("__Host-tockpin-owner="))?.split(";")[0];
+    assert.ok(remember, "approving with the setup key remembers this browser");
+    const again = await send(authQuery,{headers:{Cookie:remember}});
+    const againHtml = await again.text();
+    assert.equal(again.status,200,againHtml);
+    assert.doesNotMatch(againHtml,/name="secret"/);
+    const againHandle = againHtml.match(/name="handle" value="([^"]+)"/)?.[1];
+    const againCookies = again.headers.getSetCookie().map(c => c.split(";")[0]).filter(c => !c.startsWith("__Host-tockpin-owner="));
+    const forgedOwner = "__Host-tockpin-owner=9999999999999." + "0".repeat(64);
+    assert.equal((await send("/authorize",form({handle:againHandle,choice:"approve",scope:"timers:read"},
+      {Cookie:[forgedOwner,...againCookies].join("; ")}))).status,403);
+    const rememberedApproval = await send("/authorize",form({handle:againHandle,choice:"approve",scope:"timers:read"},
+      {Cookie:[remember,...againCookies].join("; ")}));
+    assert.equal(rememberedApproval.status,303,await rememberedApproval.clone().text());
     const issued = await send("/oauth/token",form({grant_type:"authorization_code",client_id,redirect_uri:cb,
       code:callback.searchParams.get("code"),code_verifier:verifier,resource:origin+"/mcp"}));
     assert.equal(issued.status,200,await issued.clone().text());

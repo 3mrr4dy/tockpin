@@ -110,6 +110,28 @@ export function mcpHandler(request, env, ctx, deviceRoom = room(env)) {
 const ownerField = '<label>Setup key <input name="secret" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required></label>';
 const originPost = (request, origin) => request.headers.get("Origin") === origin && request.headers.get("Content-Type")?.startsWith("application/x-www-form-urlencoded");
 
+// After the owner enters the setup key once, this browser is remembered for 30 days,
+// so connecting another assistant doesn't need the key again. Rotating SETUP_SECRET
+// invalidates every remembered browser.
+const OWNER_COOKIE = "__Host-tockpin-owner", OWNER_DAYS = 30;
+const PERMISSIONS = { "timers:read": "See active timers and whether your Mac is online",
+  "timers:create": "Start reminders", "timers:cancel": "Cancel a reminder you choose" };
+async function ownerMac(env, expiry) {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(env.SETUP_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode("tockpin.owner.v1:" + expiry)));
+  return Array.from(mac, n => n.toString(16).padStart(2, "0")).join("");
+}
+async function ownerCookie(env) {
+  const expiry = Date.now() + OWNER_DAYS * 86_400_000;
+  return `${OWNER_COOKIE}=${expiry}.${await ownerMac(env, expiry)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${OWNER_DAYS * 86_400}`;
+}
+async function ownerRemembered(request, env) {
+  const match = request.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-tockpin-owner=(\d{13})\.([a-f0-9]{64})(?:;|$)/);
+  if (!match || Number(match[1]) <= Date.now() || !validSecret(env.SETUP_SECRET)) return false;
+  return equalDigest(match[2], await ownerMac(env, match[1]));
+}
+
 async function ownerMatches(env, supplied) {
   return validSecret(supplied) && validSecret(env.SETUP_SECRET) &&
     equalDigest(await digest(supplied), await digest(env.SETUP_SECRET));
@@ -175,11 +197,16 @@ const defaultHandler = {
           const detail = await api.describeConsent(pending);
           const label = detail.client?.clientName || pending.clientId;
           const { handle, headers } = await api.beginConsent(pending);
-          const scopes = pending.scope.filter(x => GRANTS.includes(x));
-          const options = (scopes.length ? scopes : SCOPES).map(x =>
-            `<label class="choice"><input type="checkbox" name="scope" value="${x}"${x !== "timers:cancel" || scopes.includes(x) ? " checked" : ""}>${x === "timers:create" ? "Create reminders" : x === "timers:cancel" ? "Cancel active reminders" : x === "timers:read" ? "Read active timers and connection status" : "Stay connected"}</label>`).join("<br>");
-          return html(`<h1>Connect your assistant</h1><p>App requesting access: <strong>${escape(label)}</strong></p><p>Redirect: <code>${escape(pending.redirectUri)}</code></p>
-<form action="/authorize" method="post"><input type="hidden" name="handle" value="${escape(handle)}">${options}<br>${ownerField}
+          const requested = pending.scope.filter(x => SCOPES.includes(x));
+          const options = (requested.length ? requested : SCOPES).map(x =>
+            `<label class="choice"><input type="checkbox" name="scope" value="${x}"${x !== "timers:cancel" || requested.includes(x) ? " checked" : ""}>${PERMISSIONS[x]}</label>`).join("");
+          // Staying connected is not a choice the owner needs to make: without it the assistant silently disconnects later.
+          const offline = pending.scope.includes("offline_access") ? '<input type="hidden" name="scope" value="offline_access">' : "";
+          const owner = (await ownerRemembered(request, env))
+            ? "<small>This browser is remembered as the owner of this server.</small>"
+            : ownerField + "<small>Enter it once. This browser will remember you for 30 days.</small>";
+          return html(`<h1>Allow ${escape(label)} to use Tockpin?</h1><p>After you allow, you return to <strong>${escape(callback.host)}</strong>.</p>
+<form action="/authorize" method="post"><input type="hidden" name="handle" value="${escape(handle)}">${options}${offline}${owner}
 <button class="primary" name="choice" value="approve">Allow</button><button class="secondary" name="choice" value="deny" formnovalidate>Deny</button></form>`, 200, headers, callback.origin);
         }
         if (method === "POST") {
@@ -191,7 +218,8 @@ const defaultHandler = {
             const denied = await api.denyConsent(request, handle);
             return new Response(null, {headers: denied.headers, status: 303});
           }
-          if (form.get("choice") !== "approve" || !(await ownerMatches(env, form.get("secret")))) {
+          if (form.get("choice") !== "approve" ||
+              !((await ownerRemembered(request, env)) || (await ownerMatches(env, form.get("secret"))))) {
             return html("<p>Authorization not granted. Return to the app and try again.</p>", 403);
           }
           const selection = [...new Set(form.getAll("scope").filter(x => GRANTS.includes(x)))];
@@ -205,6 +233,7 @@ const defaultHandler = {
           approved.headers.set("Location", redirectTo);
           approved.headers.set("Cache-Control", "no-store");
           approved.headers.set("Referrer-Policy", "no-referrer");
+          approved.headers.append("Set-Cookie", await ownerCookie(env));
           return new Response(null, { headers: approved.headers, status: 303 });
         }
       } catch { return html("<p>Authorization session invalid or expired. Restart it from the app.</p>", 400); }

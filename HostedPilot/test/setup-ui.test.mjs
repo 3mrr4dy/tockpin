@@ -7,7 +7,7 @@ test("approval browser waits for Mac and submits the existing OAuth form once", 
   const timers=new Map(), requests=[], events = {};
   let timerID=0;
   let submitted=0;
-  const form = { requestSubmit(){ submitted++; } };
+  const form = { dataset:{assistant:"ChatGPT"}, requestSubmit(){ submitted++; } };
   const hint = {};
   const states = [202,202,204];
   vm.runInNewContext(setupScript,{

@@ -9,7 +9,7 @@
   "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
   "vars": {
     "PILOT_ORIGIN": "https://tockpin-hosted-pilot-staging.YOUR-APPROVED-SUBDOMAIN.workers.dev",
-    "PILOT_CALLBACKS": "https://chatgpt.com/connector_platform_oauth_redirect"
+    "PILOT_CALLBACKS": "https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
   },
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "NEW-STAGING-ONLY-KV-ID" }],
   "durable_objects": { "bindings": [{ "name": "ENROLLMENTS", "class_name": "HostedEnrollment" }] },
