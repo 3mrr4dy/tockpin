@@ -45,7 +45,7 @@ Timers and history are stored on the Mac. When you enable MCP, the relay handles
 | `Sources/` | Native macOS app, timer model, notification delivery, and MCP client |
 | `Resources/` | App artwork and the bundled icon set |
 | `Tests/` | Native model tests and development checks |
-| `RemoteMCP/` | Self-hosted Worker source and tests |
+| `RemoteMCP/` | Self-hosted Worker source, tests and [deploy guide](RemoteMCP/README.md) |
 | `HostedPilot/` | Experimental hosted pairing and relay source, with tests |
 
 The bundled [Hugeicons](https://hugeicons.com/) artwork retains its [upstream license](Resources/Hugeicons/LICENSE).
