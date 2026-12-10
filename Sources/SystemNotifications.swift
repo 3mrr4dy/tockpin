@@ -3,9 +3,9 @@ import UserNotifications
 
 @MainActor
 final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
-    private static let categoryID = "desktempo.timer"
-    private static let completeID = "desktempo.complete"
-    private static let snoozePrefix = "desktempo.snooze."
+    private static let categoryID = "tockpin.timer"
+    private static let completeID = "tockpin.complete"
+    private static let snoozePrefix = "tockpin.snooze."
     private static let snoozeMinutes = [1, 5, 7, 10, 15, 30]
     private let center = UNUserNotificationCenter.current()
     var onAction: ((UUID, Action) -> Void)?

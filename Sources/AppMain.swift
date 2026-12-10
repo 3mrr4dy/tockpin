@@ -9,7 +9,7 @@ import UserNotifications
     @MainActor static func main() {
         if CommandLine.arguments.contains("--visual-fixture") {
             let currentPID = ProcessInfo.processInfo.processIdentifier
-            let active = NSRunningApplication.runningApplications(withBundleIdentifier: "com.amrrady.desktempo")
+            let active = NSRunningApplication.runningApplications(withBundleIdentifier: "com.amrrady.tockpin")
             guard !active.contains(where: { $0.processIdentifier != currentPID && !$0.isTerminated }) else {
                 print("Visual fixture not opened: Tockpin is already running.")
                 return

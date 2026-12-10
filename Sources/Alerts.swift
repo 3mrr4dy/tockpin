@@ -232,7 +232,7 @@ struct AlarmView: View {
             .accessibilityHidden(!presentation.contentVisible)
         }
         .environment(\.colorScheme, .dark)
-        .accessibilityIdentifier("DeskTempoAlarm")
+        .accessibilityIdentifier("TockpinAlarm")
         .onExitCommand { if let dismissPreview { dismissPreview() } }
     }
 

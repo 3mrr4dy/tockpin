@@ -282,7 +282,7 @@ import CoreGraphics
         check(cleaning.history.map(\.id) == [a.id] && cleaning.active == [live], "delete one history item cannot remove a live timer")
         cleaning.removeHistory()
         check(cleaning.history.isEmpty && cleaning.active == [live], "clear history preserves active timers")
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("DeskTempo-model-\(UUID())/test.json")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("Tockpin-model-\(UUID())/test.json")
         defer { try? FileManager.default.removeItem(at: temp.deletingLastPathComponent()) }
         let empty = try Timeline.load(from: temp)
         check(empty.rows.isEmpty, "fresh storage")

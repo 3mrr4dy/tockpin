@@ -76,9 +76,9 @@ final class KeyPanel: NSPanel {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         installEditMenu()
-        let url = testing ? FileManager.default.temporaryDirectory.appendingPathComponent("DeskTempo-QA-\(UUID())/ledger.json") :
-            URL.applicationSupportDirectory.appendingPathComponent("DeskTempo/ledger.json")
-        s = TimerState(url: url, prefs: testing ? UserDefaults(suiteName: "com.amrrady.desktempo.qa")! : .standard)
+        let url = testing ? FileManager.default.temporaryDirectory.appendingPathComponent("Tockpin-QA-\(UUID())/ledger.json") :
+            URL.applicationSupportDirectory.appendingPathComponent("Tockpin/ledger.json")
+        s = TimerState(url: url, prefs: testing ? UserDefaults(suiteName: "com.amrrady.tockpin.qa")! : .standard)
         if !testing {
             let local = s.prefs.string(forKey: "localSoundsDirectory").map { URL(fileURLWithPath: $0, isDirectory: true) }
             cues.configure(directory: local)
@@ -202,8 +202,8 @@ final class KeyPanel: NSPanel {
         widget.isOpaque = false; widget.backgroundColor = .clear; widget.hasShadow = false
         widget.level = .floating; widget.hidesOnDeactivate = false; widget.isMovableByWindowBackground = true
         updateFullscreenWidgetOption()
-        if !testing { widget.setFrameAutosaveName("DeskTempo.Widget") }
-        if !widget.setFrameUsingName("DeskTempo.Widget"), let frame = NSScreen.main?.visibleFrame {
+        if !testing { widget.setFrameAutosaveName("Tockpin.Widget") }
+        if !widget.setFrameUsingName("Tockpin.Widget"), let frame = NSScreen.main?.visibleFrame {
             widget.setFrameOrigin(NSPoint(x: frame.midX - 35, y: frame.maxY - 72))
         }
         fitWidget()

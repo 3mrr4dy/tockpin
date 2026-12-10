@@ -4,7 +4,7 @@ cd "${0:A:h}"
 mkdir -p build/Tockpin.app/Contents/MacOS
 cp Info.plist build/Tockpin.app/Contents/
 xcrun clang -fobjc-arc -fobjc-exceptions -mmacosx-version-min=14.0 -c Sources/DragAudio.m -o build/DragAudio.o
-xcrun swiftc -module-cache-path build/ModuleCache -swift-version 5 -enable-bare-slash-regex -O -target "$(uname -m)-apple-macos14.0" Sources/*.swift build/DragAudio.o -framework AVFoundation -o build/Tockpin.app/Contents/MacOS/DeskTempo
+xcrun swiftc -module-cache-path build/ModuleCache -swift-version 5 -enable-bare-slash-regex -O -target "$(uname -m)-apple-macos14.0" Sources/*.swift build/DragAudio.o -framework AVFoundation -o build/Tockpin.app/Contents/MacOS/Tockpin
 mkdir -p build/Tockpin.app/Contents/Resources
 ./Tools/MakeIcon.sh
 cp -R Resources/Hugeicons build/Tockpin.app/Contents/Resources/

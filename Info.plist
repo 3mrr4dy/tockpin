@@ -5,11 +5,11 @@
 	<key>CFBundleDisplayName</key>
 	<string>Tockpin</string>
 	<key>CFBundleExecutable</key>
-	<string>DeskTempo</string>
+	<string>Tockpin</string>
 	<key>CFBundleIconFile</key>
-	<string>DeskTempo.icns</string>
+	<string>Tockpin.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.amrrady.desktempo</string>
+	<string>com.amrrady.tockpin</string>
 	<key>CFBundleName</key>
 	<string>Tockpin</string>
 	<key>CFBundlePackageType</key>
