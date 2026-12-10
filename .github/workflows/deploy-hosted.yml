@@ -57,3 +57,21 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Live Connect checks
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          base=https://tockpin-hosted.3aam.workers.dev
+          curl -fsS "$base/health" | jq -e '.mode == "public"'
+          curl -fsS "$base/.well-known/oauth-authorization-server" | jq -e '.authorization_endpoint and .token_endpoint and .registration_endpoint'
+          curl -fsS "$base/.well-known/oauth-protected-resource/mcp" | jq -e '.resource == "'"$base"'/mcp"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/mcp")" = 401
+          for cb in https://chatgpt.com/connector_platform_oauth_redirect https://claude.ai/api/mcp/auth_callback; do
+            curl -fsS -X POST "$base/oauth/register" -H 'Content-Type: application/json' \
+              -d '{"redirect_uris":["'"$cb"'"],"client_name":"Tockpin CI check","token_endpoint_auth_method":"none"}' | jq -e '.client_id'
+          done
+          key=04$(openssl rand -hex 64)
+          curl -fsS -X POST "$base/pair/start" -H 'Content-Type: application/json' \
+            -d '{"key":"'"$key"'","claimHash":"'"$(openssl rand -hex 32)"'","pollHash":"'"$(openssl rand -hex 32)"'"}' | jq -e '.id | test("^[a-f0-9]{64}$")'
+          curl -fsS "$base/pair" | grep -q 'Open Claude'
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$base/authorize")" = 403

@@ -19,6 +19,13 @@ jobs:
         run: ./build.sh
       - name: Model tests
         run: ./test.sh
+      - name: Package app
+        run: ditto -c -k --keepParent build/Tockpin.app build/Tockpin.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tockpin-macOS-${{ runner.arch }}
+          path: build/Tockpin.zip
+          retention-days: 14
 
   remote-mcp:
     name: Remote MCP and hosted pilot tests
