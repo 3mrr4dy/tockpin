@@ -1,0 +1,323 @@
+import AppKit
+import SwiftUI
+import EventKit
+import Carbon
+import ServiceManagement
+import UserNotifications
+
+enum ComposerField: Equatable { case title, duration }
+
+@MainActor final class TimerState: ObservableObject {
+    @Published var timeline: Timeline
+    @Published var now = Date()
+    @Published var error: String?
+    @Published var mode: Kind
+    @Published var sound: Bool { didSet { prefs.set(sound, forKey: "sound") } }
+    @Published var fullScreen: Bool { didSet { prefs.set(fullScreen, forKey: "fullScreen") } }
+    @Published var sync: Bool { didSet { prefs.set(sync, forKey: "sync") } }
+    @Published var pinWidget: Bool { didSet { prefs.set(pinWidget, forKey: "desktopPinned") } }
+    @Published var widgetBounce: Bool { didSet { prefs.set(widgetBounce, forKey: "widgetBounce") } }
+    @Published var widgetBounceScale: CGFloat = 1
+    @Published var showWidget = false
+    @Published var statusControlVisible = true
+    @Published var statusEntryCondensed = false
+    @Published var statusShellOpening = false
+    @Published var measuredStatusOpening = false
+    @Published var statusOpenProgress: CGFloat = 1
+    @Published var statusExitProgress: CGFloat = 0
+    @Published var showingSavedPreview = false
+    @Published var widgetDensity: WidgetDensity { didSet { prefs.set(widgetDensity.rawValue, forKey: "widgetDensity") } }
+    @Published var idleHideSeconds: Int { didSet { prefs.set(idleHideSeconds, forKey: "idleHideSeconds") } }
+    @Published var hideWidgetInFullscreen: Bool { didSet { prefs.set(hideWidgetInFullscreen, forKey: "hideWidgetInFullscreen") } }
+    @Published var dragSounds: Bool { didSet { prefs.set(dragSounds, forKey: "dragSounds") } }
+    @Published var alertClock = AlertCountdown()
+    @Published var alertDim: Double { didSet { prefs.set(alertDim, forKey: "alertDim") } }
+    var scrubCenterX: CGFloat?
+    @Published var tint: String { didSet { prefs.set(tint, forKey: "tint") } }
+    @Published var opacity: Double { didSet { prefs.set(opacity, forKey: "opacity") } }
+    @Published var defaultMode: Kind { didSet { prefs.set(defaultMode.rawValue, forKey: "kind") } }
+    let prefs: UserDefaults
+    let url: URL
+    let eventStore = EKEventStore()
+    var onChange: (() -> Void)?
+    @Published var draftTitle = ""
+    @Published var draftTime = "1"
+    @Published var draftMinutes = 1
+    var scrub: DurationScrub?
+    @Published var scrubProgress: Double?
+    func endScrub() {
+        scrub = nil
+        scrubProgress = nil
+        scrubCenterX = nil
+    }
+    @Published var composerOpen = false
+    @Published var composerControlsVisible = true
+    @Published var composerEditing = false
+    @Published var composerField: ComposerField?
+    @Published var stretchReleasing = false
+    var hasDraft: Bool {
+        !draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draftTime != "1"
+    }
+    var composerWidth: CGFloat {
+        if composerEditing { return QuickGeometry.editorWidth(for: draftTime) }
+        return QuickGeometry.composerWidth(progress: scrubProgress ?? Double(draftMinutes), editing: false)
+    }
+    var activeWidgetRings: [Entry] { Array(timeline.active.filter { !$0.alerted || $0.kind == .task }.prefix(5)) }
+    var widgetRings: [Entry] { activeWidgetRings }
+    private var expandedTask: UUID? {
+        guard focusMode && fullTaskText else { return nil }
+        return widgetRings.first(where: { $0.kind == .task })?.id
+    }
+    func showsTaskCard(_ row: Entry) -> Bool { expandedTask == row.id }
+    func taskCardCaption(_ row: Entry) -> String {
+        guard !row.alerted else { return "Due" }
+        let value = RingReading(createdAt: row.createdAt, dueAt: row.dueAt, now: now, isDue: false).compactValue ?? 0
+        return "\(value) min"
+    }
+    func taskCardWidth(_ row: Entry) -> CGFloat {
+        let title = (row.title as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .regular)
+        ]).width
+        let badge = (taskCardCaption(row) as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium)
+        ]).width
+        let insets = QuickGeometry.taskCardLeading + QuickGeometry.taskCardTrailing
+            + QuickGeometry.taskCardSpacing + 2 * QuickGeometry.taskBadgeHorizontal
+        return min(QuickGeometry.maxTaskCardWidth, ceil(title) + ceil(badge) + insets)
+    }
+    var entryWidths: [CGFloat] {
+        widgetRings.map { showsTaskCard($0) ? taskCardWidth($0) : QuickGeometry.ring }
+    }
+    var showsEntryControl: Bool { composerOpen || widgetRings.isEmpty || showingSavedPreview }
+    var widgetWidth: CGFloat {
+        let base = QuickGeometry.panelWidth(composer: composerOpen ? composerWidth : nil, entryWidths: entryWidths,
+                                            control: showsEntryControl)
+        guard let row = selectedHoverRow else { return base }
+        return QuickGeometry.widthWithHover(base, card: hoverWidth(row), offset: hoverOffset(row))
+    }
+    var selectedHoverRow: Entry? {
+        widgetRings.first(where: { $0.id == hoverEntry && !showsTaskCard($0) })
+    }
+    func hoverOffset(_ row: Entry) -> CGFloat {
+        guard let index = widgetRings.firstIndex(where: { $0.id == row.id }) else { return 0 }
+        return QuickGeometry.entryOffset(index: index, widths: entryWidths, composer: composerOpen ? composerWidth : nil, control: showsEntryControl)
+    }
+    func hoverWidth(_ row: Entry) -> CGFloat {
+        let title = (row.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width
+        let time = (row.dueAt.formatted(date: .omitted, time: .shortened) as NSString)
+            .size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)]).width
+        return min(245, max(82, ceil(title + time + 36)))
+    }
+    @Published var hoverEntry: UUID?
+    @Published var glassStyle: String { didSet { prefs.set(glassStyle, forKey: "glassStyle") } }
+    @Published var animateWidget: Bool { didSet { prefs.set(animateWidget, forKey: "animateWidget") } }
+    @Published var autoClose: Bool { didSet { prefs.set(autoClose, forKey: "autoClose") } }
+    @Published var audioHaptics: Bool { didSet { prefs.set(audioHaptics, forKey: "audioHaptics") } }
+    @Published var taskAlertSound: Bool { didSet { prefs.set(taskAlertSound, forKey: "taskAlertSound") } }
+    @Published var alternateAlertSound: Bool { didSet { prefs.set(alternateAlertSound, forKey: "alternateAlertSound") } }
+    @Published var focusTrack: CuePlayer.FocusTrack { didSet { prefs.set(focusTrack.rawValue, forKey: "focusTrack") } }
+    var hasAvailableSounds: Bool {
+        prefs.string(forKey: "localSoundsDirectory") != nil ||
+            CuePlayer.bundledSounds.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("focus-ticking.wav").path) } == true
+    }
+    @Published var focusMode: Bool { didSet { prefs.set(focusMode, forKey: "focusMode") } }
+    @Published var fullTaskText: Bool { didSet { prefs.set(fullTaskText, forKey: "fullTaskText") } }
+    @Published var invalidTime = false
+    @Published var elapsedClockTime = false
+    @Published var widgetPlacement: String = "Custom" { didSet { prefs.set(widgetPlacement, forKey: "widgetPlacement") } }
+    @Published var historyQuery = ""
+    @Published var historyFilter: Kind?
+    @Published var settingsTab = 0
+    @Published var settingsPreferredDisplay: UInt32 = 0
+    @Published var recordedShortcuts: [Int: Desktop.ShortcutBinding] = [:]
+    @Published private(set) var fastReminderMinutes = FastReminderPresets.defaults
+    @Published var recordingShortcut: Int?
+    @Published var shortcutNote: String?
+    @Published var showHistory = true
+    @Published var notificationStatus = "Not Checked"
+    @Published var notificationNote: String?
+    @Published var remindersDenied = false
+    @Published var focusSoundPreview = false
+    @Published var focusSoundsEnabled: Bool {
+        didSet { prefs.set(focusSoundsEnabled, forKey: "focusSoundsEnabled") }
+    }
+    @Published var collapseOnFocusLoss: Bool {
+        didSet { prefs.set(collapseOnFocusLoss, forKey: "collapseOnFocusLoss") }
+    }
+    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    private var canWrite = true
+    private var inFlight = Set<UUID>()
+
+    init(url: URL, prefs: UserDefaults) {
+        self.url = url; self.prefs = prefs
+        let detectedGlass: String
+        if #available(macOS 26.0, *) { detectedGlass = "Liquid Glass" } else { detectedGlass = "Frozen Blur" }
+        prefs.register(defaults: ["sound": true, "fullScreen": true, "sync": false, "desktopPinned": false, "tint": "Violet", "opacity": 1.0, "glassStyle": detectedGlass, "animateWidget": true, "widgetBounce": true, "autoClose": true, "focusMode": true, "fullTaskText": true, "audioHaptics": true, "taskAlertSound": true, "dragSounds": true, "idleHideSeconds": 5,
+                                  "hideWidgetInFullscreen": true, "collapseOnFocusLoss": true,
+                                  "widgetDensity": "Medium", "alertDim": 0.18])
+        sound = prefs.bool(forKey: "sound"); fullScreen = prefs.bool(forKey: "fullScreen")
+        sync = prefs.bool(forKey: "sync"); pinWidget = prefs.bool(forKey: "desktopPinned")
+        tint = prefs.string(forKey: "tint") ?? "Violet"; opacity = prefs.double(forKey: "opacity")
+        glassStyle = prefs.string(forKey: "glassStyle") ?? detectedGlass; animateWidget = prefs.bool(forKey: "animateWidget")
+        alternateAlertSound = prefs.bool(forKey: "alternateAlertSound")
+        let oldFocusTrack = CuePlayer.FocusTrack(rawValue: prefs.string(forKey: "focusTrack") ?? "") ?? .off
+        focusTrack = oldFocusTrack == .off ? .binaural : oldFocusTrack
+        focusSoundsEnabled = (prefs.object(forKey: "focusSoundsEnabled") as? Bool) ?? (oldFocusTrack != .off)
+        collapseOnFocusLoss = prefs.bool(forKey: "collapseOnFocusLoss")
+        autoClose = prefs.bool(forKey: "autoClose"); focusMode = prefs.bool(forKey: "focusMode"); fullTaskText = prefs.bool(forKey: "fullTaskText")
+        audioHaptics = prefs.bool(forKey: "audioHaptics"); taskAlertSound = prefs.bool(forKey: "taskAlertSound")
+        widgetBounce = prefs.bool(forKey: "widgetBounce")
+        dragSounds = prefs.bool(forKey: "dragSounds")
+        widgetDensity = WidgetDensity(rawValue: prefs.string(forKey: "widgetDensity") ?? "") ?? .medium
+        let idle = prefs.integer(forKey: "idleHideSeconds")
+        idleHideSeconds = [0, 3, 5, 10, 15].contains(idle) ? idle : 5
+        hideWidgetInFullscreen = prefs.bool(forKey: "hideWidgetInFullscreen")
+        alertDim = min(0.50, max(0.04, prefs.double(forKey: "alertDim")))
+        let choice = Kind(rawValue: prefs.string(forKey: "kind") ?? "") ?? .reminder
+        defaultMode = choice; mode = choice
+        widgetPlacement = prefs.string(forKey: "widgetPlacement") ?? "Custom"
+        settingsPreferredDisplay = UInt32(clamping: prefs.integer(forKey: "widgetPreferredDisplay"))
+        fastReminderMinutes = FastReminderPresets.restore(prefs.array(forKey: "fastReminderMinutes") as? [Int])
+        do { timeline = try Timeline.load(from: url) }
+        catch { timeline = Timeline(); canWrite = false; self.error = "Could not read timer history. The original file was kept." }
+    }
+    func setFastReminderMinutes(_ minutes: Int, index: Int) {
+        guard fastReminderMinutes.indices.contains(index), FastReminderPresets.isValid(minutes),
+              fastReminderMinutes[index] != minutes else { return }
+        var presets = fastReminderMinutes
+        presets[index] = minutes
+        prefs.set(presets, forKey: "fastReminderMinutes")
+        fastReminderMinutes = presets
+    }
+    var color: Color { switch tint { case "Blue": .blue; case "Green": .green; case "Orange": .orange; default: .purple } }
+    func change(notify: Bool = true, _ body: (inout Timeline) -> Void) {
+        guard canWrite else { return }
+        var next = timeline; body(&next)
+        do {
+            try next.save(to: url)
+            timeline = next
+            if notify { onChange?() }
+        }
+        catch { self.error = "Could not save: \(error.localizedDescription)" }
+    }
+    func tick() {
+        now = Date()
+        guard timeline.active.contains(where: { !$0.alerted && $0.dueAt <= now }) else { onChange?(); return }
+        change { _ = $0.reconcile(at: now) }
+    }
+    @discardableResult
+    func create(_ title: String, due: Date, kind: Kind? = nil, keepComposer: Bool = false) -> Bool {
+        let kind = kind ?? mode
+        let creationTime = Date()
+        var item: Entry?
+        change(notify: false) { item = $0.add(title, kind, due: due, now: creationTime) }
+        guard let item, timeline.rows.contains(item) else { return false }
+        now = creationTime
+        if sync { syncEntry(item.id, mayCreate: true) }
+        if !keepComposer {
+            draftTitle = ""; draftTime = "1"; draftMinutes = 1; invalidTime = false
+            composerOpen = false; composerEditing = false; composerField = nil; endScrub()
+        }
+        onChange?()
+        return true
+    }
+    func acceptRemoteReminder(_ command: RemoteReminderCommand, receivedAt: Date = Date()) -> RemoteReminderReply {
+        var updated = timeline
+        let (reply, modified) = updated.applyRemoteReminder(command, at: receivedAt)
+        guard modified else { return reply }
+        guard canWrite else { return .rejecting(command.id) }
+        do {
+            try updated.save(to: url)
+            timeline = updated
+        } catch {
+            self.error = "Could not save: \(error.localizedDescription)"
+            return .rejecting(command.id)
+        }
+        now = receivedAt
+        if sync && command.type == "create_reminder" { syncEntry(command.id, mayCreate: true) }
+        if let cancelled = command.reminderId, reply.status == "cancelled" {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [cancelled.uuidString])
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [cancelled.uuidString])
+        }
+        onChange?()
+        return reply
+    }
+
+    func extend(_ item: Entry, by minutes: Int) {
+        let extendedAt = Date()
+        now = extendedAt
+        change { $0.extend(item.id, seconds: Double(minutes) * 60, now: extendedAt) }
+        if sync { syncEntry(item.id, mayCreate: true) }
+    }
+    func finish(_ item: Entry, cancel: Bool = false, mirrorToReminders: Bool = true) {
+        change { $0.finish(item.id, cancelled: cancel) }
+        if sync && mirrorToReminders { syncEntry(item.id, mayCreate: false) }
+    }
+    func enableSync() {
+        Task {
+            do {
+                sync = try await eventStore.requestFullAccessToReminders()
+                remindersDenied = !sync
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+    private func timerCalendar() throws -> EKCalendar? {
+        if let identifier = prefs.string(forKey: "syncCalendarID"),
+           let calendar = eventStore.calendar(withIdentifier: identifier), calendar.allowsContentModifications {
+            return calendar
+        }
+        guard let source = eventStore.defaultCalendarForNewReminders()?.source else { return nil }
+        if let calendar = eventStore.calendars(for: .reminder).first(where: {
+            $0.title == "Tockpin" && $0.source.sourceIdentifier == source.sourceIdentifier && $0.allowsContentModifications
+        }) {
+            prefs.set(calendar.calendarIdentifier, forKey: "syncCalendarID")
+            return calendar
+        }
+        let calendar = EKCalendar(for: .reminder, eventStore: eventStore)
+        calendar.title = "Tockpin"; calendar.source = source
+        try eventStore.saveCalendar(calendar, commit: true)
+        prefs.set(calendar.calendarIdentifier, forKey: "syncCalendarID")
+        return calendar
+    }
+    func syncEntry(_ id: UUID, mayCreate: Bool) {
+        guard !inFlight.contains(id) else { return }
+        inFlight.insert(id)
+        Task {
+            defer { inFlight.remove(id) }
+            do {
+                guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+                    sync = false; error = "Apple Reminders access is no longer available."; return
+                }
+                guard let current = timeline.rows.first(where: { $0.id == id }) else { return }
+                let old = current.reminderID.flatMap { eventStore.calendarItem(withIdentifier: $0) as? EKReminder }
+                if current.cancelled { if let old { try eventStore.remove(old, commit: true) }; return }
+                if current.endedAt != nil {
+                    if let old {
+                        old.isCompleted = true; old.completionDate = current.endedAt
+                        old.alarms = []
+                        try eventStore.save(old, commit: true)
+                    }
+                    return
+                }
+                guard old != nil || mayCreate else { return }
+                let reminder = old ?? EKReminder(eventStore: eventStore)
+                if old == nil {
+                    guard let calendar = try timerCalendar() else { error = "No Apple Reminders list is available."; return }
+                    reminder.calendar = calendar
+                }
+                reminder.title = current.title
+                reminder.dueDateComponents = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: current.dueAt)
+                reminder.alarms = [EKAlarm(absoluteDate: current.dueAt)]
+                try eventStore.save(reminder, commit: true)
+                if current.reminderID != reminder.calendarItemIdentifier {
+                    change { $0.setSyncID(id, reminder.calendarItemIdentifier) }
+                }
+            } catch { self.error = "Apple Reminders: \(error.localizedDescription)" }
+        }
+    }
+    func countdown(_ row: Entry) -> String {
+        let n = max(0, Int(ceil(row.dueAt.timeIntervalSince(now))))
+        return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60) : String(format: "%02d:%02d", n / 60, n % 60)
+    }
+}
+
