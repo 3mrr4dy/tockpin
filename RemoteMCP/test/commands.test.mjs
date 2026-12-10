@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCommand, DeviceRelay, MAX_DEVICE_OUTSTANDING } from "../src/commands.mjs";
+import { createCommand, DeviceRelay, MAX_DEVICE_OUTSTANDING, MAX_TITLE_SCALARS, validTitle } from "../src/commands.mjs";
 
 const request = () => createCommand("create_reminder", { title: "راجع البيلد", minutes: 20 });
 const socket = () => ({ frames: [], send(message) { this.frames.push(JSON.parse(message)); } });
@@ -64,4 +64,11 @@ test("bounds parallel traffic from one paired device", async () => {
   assert.deepEqual(await relay.send(mac, request()), {status:"busy"});
   relay.disconnected(mac);
   for (const result of await Promise.all(pending)) assert.deepEqual(result,{status:"unconfirmed"});
+});
+test("title limit counts Unicode scalars like the Mac app", () => {
+  const emoji = "⏰".repeat(MAX_TITLE_SCALARS), arabic = "ر".repeat(MAX_TITLE_SCALARS);
+  assert.ok(validTitle(emoji) && validTitle(arabic) && validTitle("  ok  "));
+  assert.equal(createCommand("create_reminder", { title: "😀".repeat(MAX_TITLE_SCALARS), minutes: 1 }).title.length, MAX_TITLE_SCALARS * 2);
+  for (const title of ["", "   ", "a\nb", "x".repeat(MAX_TITLE_SCALARS + 1), 7]) assert.equal(validTitle(title), false);
+  assert.throws(() => createCommand("create_reminder", { title: "x".repeat(MAX_TITLE_SCALARS + 1), minutes: 1 }), TypeError);
 });

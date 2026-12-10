@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { digest, equalDigest, validSecret } from "./pairing.mjs";
+import { MAX_TITLE_SCALARS, TITLE_RULE, validTitle } from "./commands.mjs";
 export { DeviceRoom } from "./device-room.mjs";
 
 const SCOPES = ["timers:read", "timers:create", "timers:cancel"];
@@ -67,6 +68,7 @@ const acknowledged = {
 async function askDevice(deviceRoom, tool, args) {
   try {
     const response = await deviceRoom.fetch(subrequest("/command", {tool, arguments: args}));
+    if (response.status === 400) return toText("Nothing was sent: the request was invalid. " + (tool === "create_reminder" ? TITLE_RULE + " and 1–999 minutes." : "Check the arguments."), true);
     if (!response.ok) return toText("The relay could not confirm this request. Check the Mac before retrying.", true);
     const result = await response.json();
     if (result.status === "saved") return toText(JSON.stringify(result));
@@ -83,8 +85,8 @@ export function mcpHandler(request, env, ctx, deviceRoom = room(env)) {
   return createMcpHandler(() => {
     const server = new McpServer({ name: "Tockpin", version: "0.1.0" });
     if (scopes?.includes("timers:create")) server.registerTool("create_reminder", {
-      description: "Start a one-off reminder on the paired Mac. Do not retry a result reported as unconfirmed.",
-      inputSchema: z.object({title: z.string().min(1).max(320), minutes: z.number().int().min(1).max(999)}),
+      description: `Start a one-off reminder on the paired Mac. The title is one line of at most ${MAX_TITLE_SCALARS} characters. Do not retry a result reported as unconfirmed.`,
+      inputSchema: z.object({title: z.string().min(1).max(MAX_TITLE_SCALARS * 2).refine(validTitle, TITLE_RULE), minutes: z.number().int().min(1).max(999)}),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     }, (args) => askDevice(deviceRoom, "create_reminder", args));
     if (scopes?.includes("timers:read")) server.registerTool("list_active_timers", {
