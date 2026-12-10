@@ -27,7 +27,7 @@
 	</dict></array>
 	<!-- HTTPS origin of the hosted Tockpin service (no path). Leave empty to offer only self-hosted. -->
 	<key>TockpinHostedOrigin</key>
-	<string></string>
+	<string>https://tockpin-hosted.3aam.workers.dev</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSRemindersFullAccessUsageDescription</key>

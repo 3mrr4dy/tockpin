@@ -1,0 +1,20 @@
+// Live hosted Tockpin service. Deployed by .github/workflows/deploy-hosted.yml.
+// The Cloudflare account comes from the CLOUDFLARE_ACCOUNT_ID repository secret.
+{
+  "name": "tockpin-hosted",
+  "main": "./build/worker.mjs",
+  "no_bundle": true,
+  "compatibility_date": "2026-08-05",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
+  "vars": {
+    "PILOT_ORIGIN": "https://tockpin-hosted.3aam.workers.dev",
+    "PILOT_CALLBACKS": "https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
+  },
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "c675c15d0634405cb10e63322ecebeb0" }],
+  "durable_objects": { "bindings": [{ "name": "ENROLLMENTS", "class_name": "HostedEnrollment" }] },
+  "migrations": [{ "tag": "pilot-v1", "new_sqlite_classes": ["HostedEnrollment"] }],
+  "ratelimits": [{ "name": "PAIR_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }]
+}

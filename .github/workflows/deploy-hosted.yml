@@ -1,0 +1,59 @@
+name: Deploy hosted service
+
+on:
+  push:
+    branches: [main, feat/hosted-connect]
+    paths: ["HostedPilot/**", "RemoteMCP/**", ".github/workflows/deploy-hosted.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hosted
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check deploy credentials
+        id: creds
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::Skipped: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository secrets to deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ready == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          node-version: 24
+      - name: Install
+        if: steps.creds.outputs.ready == 'true'
+        working-directory: RemoteMCP
+        run: npm ci
+      - name: Test hosted service
+        if: steps.creds.outputs.ready == 'true'
+        working-directory: HostedPilot
+        run: node --test pilot.test.mjs test/*.test.mjs
+      - name: Build
+        if: steps.creds.outputs.ready == 'true'
+        run: node HostedPilot/build-worker.mjs
+      - name: Deploy
+        if: steps.creds.outputs.ready == 'true'
+        run: npx --yes wrangler@4 deploy -c HostedPilot/wrangler.jsonc
+      - name: Health check
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          for i in $(seq 1 12); do
+            curl -fsS https://tockpin-hosted.3aam.workers.dev/health && exit 0
+            sleep 5
+          done
+          exit 1
