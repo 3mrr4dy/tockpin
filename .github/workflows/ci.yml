@@ -20,11 +20,11 @@ jobs:
       - name: Model tests
         run: ./test.sh
       - name: Package app
-        run: ditto -c -k --keepParent build/Tockpin.app build/Tockpin.zip
+        run: Tools/MakeDMG.sh build/Tockpin.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: Tockpin-macOS-${{ runner.arch }}
-          path: build/Tockpin.zip
+          path: build/Tockpin.dmg
           retention-days: 14
 
   remote-mcp:

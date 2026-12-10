@@ -1,41 +1,50 @@
 name: Draft release
 
+# Creates or refreshes a DRAFT release for the version in Info.plist. Nothing is
+# published: a person publishes the draft on GitHub after checking it.
 on:
+  push:
+    branches: [main, feat/hosted-connect]
+    paths: [".github/release-notes/**", ".github/workflows/release.yml", "Info.plist"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Version tag, for example v0.3.0"
-        required: true
-      prerelease:
-        description: "Mark as a pre-release"
-        type: boolean
-        default: true
 
 permissions:
   contents: write
+
+concurrency:
+  group: draft-release
+  cancel-in-progress: false
 
 jobs:
   draft:
     runs-on: macos-latest
     env:
-      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check version
+      - name: Read version
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag must look like v1.2.3"; exit 1; }
-          plist=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
-          [ "v$plist" = "$TAG" ] || { echo "::error::Info.plist says $plist, not $TAG"; exit 1; }
-          test -f ".github/release-notes/$TAG.md" || { echo "::error::Add .github/release-notes/$TAG.md"; exit 1; }
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          tag="v$version"
+          test -f ".github/release-notes/$tag.md" || { echo "::error::Add .github/release-notes/$tag.md"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "ASSET=build/Tockpin-$tag-macOS-arm64.dmg" >> "$GITHUB_ENV"
       - name: Build
         run: ./build.sh
       - name: Model tests
         run: ./test.sh
       - name: Package
-        run: ditto -c -k --keepParent build/Tockpin.app "build/Tockpin-$TAG-macOS-arm64.zip"
-      - name: Create draft release
+        run: Tools/MakeDMG.sh "$ASSET"
+      - name: Create or refresh the draft
         run: |
-          flags=(--draft --target "$GITHUB_SHA" --title "Tockpin $TAG" --notes-file ".github/release-notes/$TAG.md")
-          if [ "${{ inputs.prerelease }}" = "true" ]; then flags+=(--prerelease); fi
-          gh release create "$TAG" "build/Tockpin-$TAG-macOS-arm64.zip" "${flags[@]}"
+          notes=".github/release-notes/$TAG.md"
+          flags=(--title "Tockpin $TAG" --notes-file "$notes")
+          [ "$GITHUB_REF_NAME" = main ] || flags+=(--prerelease)
+          if state=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null); then
+            [ "$state" = true ] || { echo "::error::$TAG is already published. Bump the version."; exit 1; }
+            for old in $(gh release view "$TAG" --json assets -q '.assets[].name'); do gh release delete-asset "$TAG" "$old" --yes; done
+            gh release upload "$TAG" "$ASSET"
+            gh release edit "$TAG" "${flags[@]}" --target "$GITHUB_SHA"
+          else
+            gh release create "$TAG" "$ASSET" --draft --target "$GITHUB_SHA" "${flags[@]}"
+          fi
