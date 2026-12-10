@@ -37,3 +37,10 @@ jobs:
       - name: Hosted pilot tests
         working-directory: HostedPilot
         run: node --test pilot.test.mjs test/*.test.mjs
+      - name: Build hosted service bundle
+        run: node HostedPilot/build-worker.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tockpin-hosted-worker
+          path: HostedPilot/build/worker.mjs
+          retention-days: 14
