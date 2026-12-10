@@ -1,0 +1,41 @@
+name: Draft release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag, for example v0.3.0"
+        required: true
+      prerelease:
+        description: "Mark as a pre-release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: macos-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag must look like v1.2.3"; exit 1; }
+          plist=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          [ "v$plist" = "$TAG" ] || { echo "::error::Info.plist says $plist, not $TAG"; exit 1; }
+          test -f ".github/release-notes/$TAG.md" || { echo "::error::Add .github/release-notes/$TAG.md"; exit 1; }
+      - name: Build
+        run: ./build.sh
+      - name: Model tests
+        run: ./test.sh
+      - name: Package
+        run: ditto -c -k --keepParent build/Tockpin.app "build/Tockpin-$TAG-macOS-arm64.zip"
+      - name: Create draft release
+        run: |
+          flags=(--draft --target "$GITHUB_SHA" --title "Tockpin $TAG" --notes-file ".github/release-notes/$TAG.md")
+          if [ "${{ inputs.prerelease }}" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "build/Tockpin-$TAG-macOS-arm64.zip" "${flags[@]}"
