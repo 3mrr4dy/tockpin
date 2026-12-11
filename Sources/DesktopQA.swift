@@ -17,6 +17,12 @@ extension Desktop {
         s.create("Review draft", due: Date().addingTimeInterval(1081))
         s.mode = .reminder
         setWidget(true)
+        // `--settings-tab=N` also opens Settings on that tab, for screenshots of a settings page.
+        if let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--settings-tab=") }),
+           let tab = Int(flag.dropFirst("--settings-tab=".count)) {
+            s.settingsTab = tab
+            settings()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
             try? FileManager.default.removeItem(at: self.s.url.deletingLastPathComponent())
             NSApp.terminate(nil)

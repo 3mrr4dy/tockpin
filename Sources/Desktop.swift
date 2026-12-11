@@ -1386,7 +1386,9 @@ final class KeyPanel: NSPanel {
             let timedTask = s.timeline.active.contains { $0.kind == .task && !$0.alerted }
             cues.updateFocus(s.focusSoundPreview || (s.focusMode && s.focusSoundsEnabled && timedTask) ? s.focusTrack : .off)
         }
-        let dueDates = Dictionary(uniqueKeysWithValues: s.timeline.pending.map { ($0.id, $0.dueAt) })
+        // Each of these walks and sorts every stored row, history included, so read them once per refresh.
+        let pending = s.timeline.pending
+        let dueDates = Dictionary(pending.map { ($0.id, $0.dueAt) }, uniquingKeysWith: { _, newest in newest })
         let newlyDue = dueDates.contains { knownDueDates[$0.key] != $0.value }
         knownDueDates = dueDates
         if newlyDue {
@@ -1407,9 +1409,8 @@ final class KeyPanel: NSPanel {
         }
         layoutWidget()
         refreshRegularAlerts()
-        let pendingDates = Dictionary(s.timeline.pending.map { ($0.id, $0.dueAt) }, uniquingKeysWith: { _, newest in newest })
-        dismissedOverlays = dismissedOverlays.filter { pendingDates[$0.key] == $0.value }
-        let candidate = s.fullScreen ? s.timeline.pending.first(where: {
+        dismissedOverlays = dismissedOverlays.filter { dueDates[$0.key] == $0.value }
+        let candidate = s.fullScreen ? pending.first(where: {
             dismissedOverlays[$0.id] != $0.dueAt &&
             (!regularAttempted.contains($0.id) || (!regularPosted.contains($0.id) && regularDeliveries[$0.id] == nil))
         }) : nil

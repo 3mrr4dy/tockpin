@@ -129,7 +129,7 @@ private final class NoRelayRedirects: NSObject, URLSessionTaskDelegate, @uncheck
             guard http.statusCode == 200 else {
                 switch http.statusCode {
                 case 401, 403: pairingError = "That setup key doesn’t match this server."
-                case 404: pairingError = "Update the server to use quick setup, or use browser setup."
+                case 404: pairingError = "This server is out of date. Redeploy it from the latest Tockpin release."
                 default: pairingError = "The server isn’t ready. Check its address and deployment."
                 }
                 return false
@@ -352,14 +352,9 @@ struct RemoteSettings: View {
                     if let error = connection.pairingError {
                         Text(error).font(.callout).foregroundStyle(.red)
                     }
-                    HStack {
-                        Button("Connect This Mac") { pair() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(address == nil || key == nil || connection.busy)
-                        Button("Browser setup") { if let address { openURL(address.appendingPathComponent("setup")) } }
-                            .buttonStyle(.link)
-                            .disabled(address == nil || connection.busy)
-                    }
+                    Button("Connect This Mac") { pair() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(address == nil || key == nil || connection.busy)
                     DisclosureGroup("Setting up a new server?", isExpanded: $form.showDeploy) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Create a setup key here. Use it as the SETUP_SECRET when deploying your Worker.")

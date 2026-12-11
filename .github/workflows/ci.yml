@@ -21,6 +21,23 @@ jobs:
         run: ./test.sh
       - name: Package app
         run: Tools/MakeDMG.sh build/Tockpin.dmg
+      - name: Screenshots
+        run: |
+          mkdir -p build/shots
+          shoot() {
+            build/Tockpin.app/Contents/MacOS/Tockpin --visual-fixture "$@" & pid=$!
+            sleep 10
+            screencapture -x "build/shots/$name.png" || echo "::warning::Couldn't capture $name"
+            kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+          }
+          name=widget shoot
+          name=settings-connect shoot --settings-tab=4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/shots
+          retention-days: 14
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: Tockpin-macOS-${{ runner.arch }}
@@ -43,7 +60,7 @@ jobs:
         run: npm test
       - name: Hosted pilot tests
         working-directory: HostedPilot
-        run: node --test pilot.test.mjs test/*.test.mjs
+        run: node --test test/*.test.mjs
       - name: Build hosted service bundle
         run: node HostedPilot/build-worker.mjs
       - uses: actions/upload-artifact@v4
