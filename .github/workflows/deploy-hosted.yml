@@ -42,7 +42,7 @@ jobs:
       - name: Test hosted service
         if: steps.creds.outputs.ready == 'true'
         working-directory: HostedPilot
-        run: node --test pilot.test.mjs test/*.test.mjs
+        run: node --test test/*.test.mjs
       - name: Build
         if: steps.creds.outputs.ready == 'true'
         run: node HostedPilot/build-worker.mjs

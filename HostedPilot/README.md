@@ -13,4 +13,4 @@ This Worker is the default way to connect ChatGPT or Claude to Tockpin. People c
 
 `PILOT_CALLBACKS` lists the assistants' OAuth callbacks the service accepts. Only ChatGPT and Claude callbacks are recognised.
 
-`npm test` in `RemoteMCP` does not cover this folder. Run `node --test pilot.test.mjs test/*.test.mjs` here after installing `RemoteMCP`.
+`npm test` in `RemoteMCP` does not cover this folder. Run `node --test test/*.test.mjs` here after installing `RemoteMCP`.
