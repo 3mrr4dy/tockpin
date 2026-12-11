@@ -248,6 +248,7 @@ private final class RemoteSettingsForm: ObservableObject {
     @Published var copiedKey = false
     @Published var assistant: AssistantClient?
     @Published var copiedEndpoint = false
+    @Published var copiedHostedLink = false
 }
 
 struct RemoteSettings: View {
@@ -402,40 +403,76 @@ struct RemoteSettings: View {
         .onAppear { if !hosted.available { form.showSelfHosted = true } }
     }
 
-    /// The default path: one click, using the Tockpin service. The Mac approves the assistant itself.
+    /// The default path, using the Tockpin service: pick the assistant, paste the copied link there,
+    /// and approve on this Mac. No account, server or key.
     private var hostedCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: hosted.paired ? "checkmark.circle.fill" : "link")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(hosted.paired ? Color.green : Color.primary)
-                .frame(width: 32, height: 32)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("ChatGPT or Claude").font(.body.weight(.semibold))
-                Text(hosted.status == "Not connected" ? "One click. No server or account needed." : hosted.status)
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
+        VStack(alignment: .leading, spacing: 12) {
             if hosted.paired {
-                Button("Disconnect") { Task { await hosted.disconnect() } }
-                    .disabled(hosted.waiting)
-            } else if hosted.waiting {
-                Button("Cancel") { hosted.cancelWaiting() }
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
+                        .accessibilityHidden(true)
+                    Text(hosted.status).font(.body.weight(.semibold))
+                    Spacer()
+                    Button("Disconnect") { Task { await hosted.disconnect() } }
+                        .disabled(hosted.waiting)
+                }
+            } else if hosted.waiting, let assistant = hosted.assistant {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(hosted.status).font(.body.weight(.semibold))
+                }
+                Text("The Tockpin link is copied. In \(assistant.title), add a custom connector and paste it. When \(assistant.title) connects, approve the request here.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(form.copiedHostedLink ? "Copied" : "Copy Link Again") {
+                        form.copiedHostedLink = hosted.copyLink()
+                    }
+                    if let destination = assistant.destination {
+                        Button("Open \(assistant.title)") { openURL(destination) }
+                    }
+                    Spacer()
+                    Button("Cancel") { hosted.cancelWaiting() }
+                }
             } else {
-                Button("Connect…") { Task { await hosted.begin() } }
-                    .buttonStyle(.borderedProminent)
-            }
-            if hosted.canRestoreSavedLink {
-                Menu {
-                    Button("Restore previous connection…") { hosted.restore(interactive: true) }
-                } label: { Image(systemName: "ellipsis").accessibilityLabel("More connection options") }
-                .menuStyle(.borderlessButton).fixedSize()
+                Text("No account or server needed.").font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    connectButton(.chatGPT)
+                    connectButton(.claude)
+                    if hosted.canRestoreSavedLink {
+                        Menu {
+                            Button("Restore previous connection…") { hosted.restore(interactive: true) }
+                        } label: { Image(systemName: "ellipsis").accessibilityLabel("More connection options") }
+                        .menuStyle(.borderlessButton).fixedSize()
+                    }
+                }
+                if !["Not connected", "Ready to connect"].contains(hosted.status) {
+                    Label(hosted.status, systemImage: "exclamationmark.circle")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 11)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
+        .onChange(of: hosted.waiting) { _, _ in form.copiedHostedLink = false }
+    }
+
+    private func connectButton(_ assistant: AssistantClient) -> some View {
+        Button {
+            Task { await hosted.begin(assistant: assistant) }
+        } label: {
+            HStack(spacing: 7) {
+                if let badge = assistant.badge {
+                    Image(nsImage: badge).resizable().scaledToFit().frame(width: 16, height: 16)
+                } else {
+                    Image(systemName: assistant.symbol)
+                }
+                Text("Connect \(assistant.title)")
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
     }
 
     private var assistantList: some View {

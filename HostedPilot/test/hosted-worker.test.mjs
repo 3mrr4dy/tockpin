@@ -29,7 +29,7 @@ test("private hosted Worker: OAuth grant requires an independently approved Mac 
     const {id} = await start.json();
     const macPath = "/pair/"+id;
     assert.match(await (await fetch("/favicon.svg")).text(), /<svg/);
-    assert.match(await (await fetch("/pair")).text(), /Copy link/);
+    assert.match(await (await fetch("/pair")).text(), /Opening ChatGPT/);
     assert.equal((await fetch("/pair/browser",json({id,claim:random()},null,{Origin:origin}))).status,403);
     const browser = await fetch("/pair/browser",json({id,claim:browserClaim},null,{Origin:origin}));
     const browserCookie = browser.headers.getSetCookie()[0].split(";")[0];
@@ -161,9 +161,10 @@ test("public hosted Worker: starts without an invite and names Claude in the Mac
     const start = await fetch("/pair/start",json({key,claimHash:await hash(browserClaim),pollHash:await hash(poll)}));
     assert.equal(start.status,200,await start.clone().text());
     const {id} = await start.json();
-    const pairPage = await (await fetch("/pair")).text();
-    assert.match(pairPage,/Open ChatGPT/);
-    assert.match(pairPage,/Open Claude/);
+    const pairPage = await (await fetch("/pair?to=claude")).text();
+    assert.match(pairPage,/Opening Claude/);
+    assert.match(pairPage,/data-to="https:\/\/claude\.ai\/settings\/connectors"/);
+    assert.doesNotMatch(pairPage,/<ol>|Copy link/);
     const browser = await fetch("/pair/browser",json({id,claim:browserClaim},null,{Origin:origin}));
     const browserCookie = browser.headers.getSetCookie()[0].split(";")[0];
     const registration = await fetch("/oauth/register",json({redirect_uris:[claude,unknown],client_name:"Claude fixture",token_endpoint_auth_method:"none"}));

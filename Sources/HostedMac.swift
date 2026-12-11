@@ -83,7 +83,11 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
     @Published private(set) var paired = false
     @Published private(set) var waiting = false
     @Published private(set) var canRestoreSavedLink = false
+    /// The assistant being connected right now, while `waiting`.
+    @Published private(set) var assistant: AssistantClient?
     var available: Bool { config != nil }
+    /// The one link every assistant adds. Which Mac it reaches is decided by the browser hand-off and the approval.
+    var link: URL? { config?.origin.appendingPathComponent("mcp") }
     private lazy var config = HostedConfig.bundled()
     var onConsent: (() -> Void)?
     private var pending: Pending?
@@ -155,9 +159,16 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
         }
     }
 
-    func begin(openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }) async {
+    @discardableResult func copyLink() -> Bool {
+        guard let link else { return false }
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(link.absoluteString, forType: .string)
+    }
+
+    func begin(assistant chosen: AssistantClient = .chatGPT, openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }) async {
         guard !waiting, !paired, let config else { return }
         waiting = true
+        assistant = chosen
         let attempt = UUID()
         pairingAttempt = attempt
         status = "Preparing secure connection…"
@@ -171,11 +182,13 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
                   let id = (try JSONDecoder().decode([String:String].self,from:result))["id"], id.matchesHostedHex,
                   var browser = URLComponents(url:config.origin.appendingPathComponent("pair"),resolvingAgainstBaseURL:false) else { throw URLError(.badServerResponse) }
             guard pairingAttempt == attempt else { return }
+            browser.queryItems = [URLQueryItem(name:"to",value:chosen == .claude ? "claude" : "chatgpt")]
             browser.fragment = id+"."+claim
-            status = "Opening browser…"
+            status = "Opening \(chosen.title)…"
+            copyLink()
             guard waiting, let link = browser.url, openBrowser(link) else { throw URLError(.cannotOpenFile) }
             pending = Pending(id:id,poll:poll,key:key)
-            status = "Finish adding Tockpin in your browser."
+            status = "Paste the link in \(chosen.title)"
             for _ in 0..<200 where waiting && pending?.id == id {
                 if let data = try? await post(endpoint(config.origin,id,"poll"),token:poll,data:[String:String]()),
                    let consent = try? JSONDecoder().decode(Poll.self,from:data).consent,
@@ -199,6 +212,7 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
     func cancelWaiting() {
         pairingAttempt = nil
         waiting = false
+        assistant = nil
         pending = nil
         present = nil
         status = "Not connected"
@@ -217,6 +231,7 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
             }
             pending = nil
             waiting = false
+            assistant = nil
             if approved {
                 guard let token = (try JSONDecoder().decode([String:String].self,from:response))["token"], token.matchesHostedHex else {
                     throw URLError(.badServerResponse)

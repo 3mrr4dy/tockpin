@@ -80,21 +80,14 @@ const defaultHandler = {
     if (method === "GET" && url.pathname === "/setup.css") return asset(setupStyle,"text/css; charset=utf-8");
     if (method === "GET" && url.pathname === "/setup.js") return asset(setupScript,"application/javascript; charset=utf-8");
     if (url.pathname === "/pair" && method === "GET") {
-      const existing = Boolean(cookieValue(req));
-      const names = [...new Set(callbacks(env).map(v=>ASSISTANTS[v]))];
-      const opens = {ChatGPT:['https://chatgpt.com/plugins','Open ChatGPT'],Claude:['https://claude.ai/settings/connectors','Open Claude']};
-      const where = {ChatGPT:'In ChatGPT, open Plugins and add a custom MCP server with OAuth.',
-        Claude:'In Claude, open Settings, then Connectors, and add a custom connector.'};
-      return page('<h1>Connect your assistant</h1><p id="pair-message"'+(existing?" hidden":"")+'>Start this setup from Tockpin on your Mac.</p>'+
-        '<section id="next"'+(existing?"":" hidden")+'><p>Link '+esc(names.join(" or ") || "your assistant")+' to Tockpin. No account needed.</p>'+
-        '<ol><li><span><strong>Copy the link.</strong></span></li>'+
-        '<li><span><strong>Add Tockpin in your assistant.</strong> Name it Tockpin and paste the link. '+names.map(n=>esc(where[n])).join(" ")+'</span></li>'+
-        '<li><span><strong>Approve on your Mac.</strong> Tockpin shows the request. After you approve, this browser returns to your assistant.</span></li></ol>'+
-        '<div class="link"><input id="mcp-url" aria-label="Tockpin link" readonly value="'+esc(origin+"/mcp")+
-        '"><button id="copy" type="button">Copy link</button></div>'+
-        '<p aria-live="polite" class="hint" id="copy-state"></p>'+
-        names.map(n=>'<a class="primary" href="'+opens[n][0]+'" target="_blank" rel="noopener noreferrer">'+opens[n][1]+'</a> ').join("")+
-        '<footer>Use this same browser for every step. Timer history stays on your Mac.</footer></section><script src="/setup.js"></script>',{script:true});
+      // A hand-off, not a page to read: it ties this browser to the Mac's request, then goes
+      // straight to the assistant's connector settings. The Mac has already copied the link.
+      const assistant = url.searchParams.get("to") === "claude" ? "Claude" : "ChatGPT";
+      const settings = assistant === "Claude" ? "https://claude.ai/settings/connectors" : "https://chatgpt.com/plugins";
+      if (!callbacks(env).some(v=>ASSISTANTS[v] === assistant)) return page("<h1>Not available</h1><p>This service doesn’t accept "+assistant+" yet.</p>",{status:404});
+      return page('<h1 id="opening" data-to="'+esc(settings)+'">Opening '+esc(assistant)+'…</h1>'+
+        '<p id="pair-message">Paste the Tockpin link there, then approve on your Mac.</p>'+
+        '<noscript><a class="primary" href="'+esc(settings)+'">Open '+esc(assistant)+'</a></noscript><script src="/setup.js"></script>',{script:true});
     }
     if (url.pathname === "/pair/browser" && method === "POST") {
       if (req.headers.get("origin") !== origin) return fail();

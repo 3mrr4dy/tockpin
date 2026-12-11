@@ -73,5 +73,5 @@ jobs:
           key=04$(openssl rand -hex 64)
           curl -fsS -X POST "$base/pair/start" -H 'Content-Type: application/json' \
             -d '{"key":"'"$key"'","claimHash":"'"$(openssl rand -hex 32)"'","pollHash":"'"$(openssl rand -hex 32)"'"}' | jq -e '.id | test("^[a-f0-9]{64}$")'
-          curl -fsS "$base/pair" | grep -q 'Open Claude'
+          curl -fsS "$base/pair?to=claude" | grep -q 'Opening Claude'
           test "$(curl -s -o /dev/null -w '%{http_code}' "$base/authorize")" = 403
