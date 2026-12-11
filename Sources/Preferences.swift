@@ -67,7 +67,7 @@ struct Preferences: View {
 
     private let tabs = [("General", "gearshape", 61.0), ("Widget", "plus.circle", 56.0),
                         ("Notifications", "app.badge", 88.0), ("Focus", "scope", 50.0),
-                        ("MCP", "link", 51.0), ("Shortcuts", "keyboard", 70.0), ("About", "info.circle", 53.0)]
+                        ("Assistants", "link", 70.0), ("Shortcuts", "keyboard", 70.0), ("About", "info.circle", 53.0)]
 
     var body: some View {
         VStack(spacing: 0) {

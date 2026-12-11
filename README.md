@@ -34,7 +34,7 @@ The build generates the app icon and sound assets from source and signs the bund
 
 ## Connect ChatGPT or Claude
 
-Open **Settings → MCP** and click **Connect…**. Tockpin opens your browser with a link to add in ChatGPT or Claude. When your assistant connects, approve the request on your Mac. There is no account, server or key to set up, and the app must be running to receive requests.
+Open **Settings → Assistants** and click **Connect ChatGPT** or **Connect Claude**. Tockpin copies its link and takes you to that assistant’s connector settings: paste the link there, then approve the request on your Mac. There is no account, server or key to set up, and the app must be running to receive requests.
 
 Your assistant can check whether your Mac is online, start reminders, list active timers and cancel a reminder you choose. Timers and history stay on the Mac; the service only passes along the commands you allow.
 
