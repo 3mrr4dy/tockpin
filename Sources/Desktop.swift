@@ -40,6 +40,8 @@ final class KeyPanel: NSPanel {
     var missed = MissedReminders()
     /// Task alerts that closed by themselves, with the deadline they were for.
     private var dismissedAlerts: [UUID: Date] = [:]
+    /// Alerts whose sound was played, so showing one again on new displays stays quiet.
+    private var soundedAlerts: [UUID: Date] = [:]
 
     // Widget panel
     var hideWidgetTimer: Timer?
@@ -95,6 +97,7 @@ final class KeyPanel: NSPanel {
         if !testing {
             cues.load(CuePlayer.bundledSounds)
             observeWidget()
+            observeAway()
             shortcuts.register()
             let service = SystemNotifications()
             service.onAction = { [weak self] id, action in self?.handleNotification(id, action: action) }
@@ -136,7 +139,12 @@ final class KeyPanel: NSPanel {
             }
         })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.s.tick() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // The scheduled tick did not count the time asleep.
+                self.tickClock?.invalidate()
+                self.s.tick()
+            }
         })
         observers.append(NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -147,6 +155,25 @@ final class KeyPanel: NSPanel {
             }
         })
     }
+
+    private func observeAway() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for (name, reason, on) in [(NSWorkspace.screensDidSleepNotification, AlertOverlays.Away.displaysAsleep, true),
+                                   (NSWorkspace.screensDidWakeNotification, .displaysAsleep, false),
+                                   (NSWorkspace.sessionDidResignActiveNotification, .otherUser, true),
+                                   (NSWorkspace.sessionDidBecomeActiveNotification, .otherUser, false)] {
+            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.alerts.setAway(reason, on) }
+            })
+        }
+        // Without deliverImmediately these wait until the app is active, which a menu-bar app rarely is.
+        for (name, action) in [("com.apple.screenIsLocked", #selector(screenLocked)), ("com.apple.screenIsUnlocked", #selector(screenUnlocked))] {
+            DistributedNotificationCenter.default().addObserver(self, selector: action, name: Notification.Name(name),
+                                                                object: nil, suspensionBehavior: .deliverImmediately)
+        }
+    }
+    @objc private func screenLocked() { alerts.setAway(.locked, true) }
+    @objc private func screenUnlocked() { alerts.setAway(.locked, false) }
 
     private func observeWidget() {
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: widget, queue: .main) { [weak self] _ in
@@ -201,6 +228,7 @@ final class KeyPanel: NSPanel {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        s?.retrySave()
         remoteConnection.stop()
         shortcuts.unregister()
     }
@@ -437,8 +465,9 @@ final class KeyPanel: NSPanel {
             button.toolTip = row?.title ?? "Tockpin"
         }
         layoutWidget()
-        regularAlerts?.refresh(pending)
         dismissedAlerts = dismissedAlerts.filter { dueDates[$0.key] == $0.value }
+        soundedAlerts = soundedAlerts.filter { dueDates[$0.key] == $0.value }
+        regularAlerts?.refresh(pending, seen: Set(dismissedAlerts.keys))
         showNextAlert(pending)
     }
 
@@ -454,7 +483,10 @@ final class KeyPanel: NSPanel {
         updateIdleHide()
         guard candidate?.id != displayed else { return }
         guard let row = candidate else { alerts.clear(animated: motionEnabled); return }
-        if s.sound && !testing && (row.kind == .reminder || s.taskAlertSound) { cues.play(row.kind == .reminder ? .reminder : .task) }
+        if s.sound && !testing && (row.kind == .reminder || s.taskAlertSound) && soundedAlerts[row.id] != row.dueAt {
+            cues.play(row.kind == .reminder ? .reminder : .task)
+        }
+        soundedAlerts[row.id] = row.dueAt
         alerts.show(row, animated: motionEnabled)
     }
 }

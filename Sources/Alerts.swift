@@ -192,7 +192,11 @@ struct AlarmView: View {
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, metrics.titleToActions)
                 arrangement {
-                    Button { if let dismissPreview { dismissPreview() } else { s.finish(row) } } label: {
+                    Button {
+                        // Return pressed for another app as the alert took the keyboard must not close it unseen.
+                        guard presentation.contentVisible else { return }
+                        if let dismissPreview { dismissPreview() } else { s.finish(row) }
+                    } label: {
                         alertAction(row.kind == .task ? "Done" : "Close", primary: true, metrics: metrics)
                     }
                     .buttonStyle(AlarmButtonStyle(primary: true))
