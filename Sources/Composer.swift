@@ -400,7 +400,6 @@ extension Desktop {
             guard let self, isStillFocused(), self.s.composerEditing,
                   let editor = self.widget.firstResponder as? NSTextView,
                   editor.isFieldEditor, editor.string == self.s.draftTime else { return }
-            stressNote("highlight selects over \(editor.selectedRange())")
             editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
         }
     }
