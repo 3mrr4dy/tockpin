@@ -74,7 +74,8 @@ func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds:
                 next.steps[i].seed = 0
                 if fails(next) { changed = true }
             }
-            for even in [5.0, 30, 120, 3600, 12 * 3600] where i < best.steps.count && best.steps[i].act == .wait && even < best.steps[i].seconds {
+            let evens: [Double] = [5, 30, 120, 3600, 43_200]
+            for even in evens where i < best.steps.count && best.steps[i].act == .wait && even < best.steps[i].seconds {
                 var next = best
                 next.steps[i].seconds = even
                 if fails(next) { changed = true; break }
