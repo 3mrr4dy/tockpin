@@ -6,6 +6,7 @@ func runConnectTests() throws {
     func check(_ condition: Bool, _ name: String) {
         if !condition { failures += 1 }
         print((condition ? "PASS: " : "FAIL: ") + name)
+        fflush(stdout)
     }
     defer { fflush(stdout); precondition(failures == 0, "\(failures) connection checks failed") }
     func link(_ events: AssistantLink.Event...) -> AssistantLink {
@@ -77,18 +78,24 @@ private func runKeychainTests(_ check: (Bool, String) -> Void) throws {
     other.arguments = ["add-generic-password", "-s", service, "-a", account, "-w", "older build"]
     try other.run()
     other.waitUntilExit()
+    fputs("security exited \(other.terminationStatus) \(Date())\n", stderr)
     guard other.terminationStatus == 0 else { return print("SKIP: this Mac has no login keychain to test with") }
-    defer { _ = SavedSecret.delete(service: service, account: account) }
-    final class Outcome: @unchecked Sendable { var refused = false }
+    // On its own thread, because a Keychain dialog would wait for an answer that never comes here.
+    final class Outcome: @unchecked Sendable { var refused = false, restored = false }
     let outcome = Outcome(), answered = DispatchSemaphore(value: 0)
     Thread.detachNewThread {
         do { _ = try SavedSecret.read(service: service, account: account, interactive: false) } catch { outcome.refused = true }
+        fputs("read \(Date())\n", stderr)
+        let own = Data("this build".utf8)
+        try? SavedSecret.replace(own, service: service, account: account)
+        fputs("replaced \(Date())\n", stderr)
+        outcome.restored = (try? SavedSecret.read(service: service, account: account, interactive: false)) == own
+        fputs("read again \(Date())\n", stderr)
         answered.signal()
     }
-    check(answered.wait(timeout: .now() + 10) == .success && outcome.refused, "another build's saved key is refused without a dialog")
-    let own = Data("this build".utf8)
-    try SavedSecret.replace(own, service: service, account: account)
-    check(try SavedSecret.read(service: service, account: account, interactive: false) == own, "a restored key is readable at the next launch")
+    let finished = answered.wait(timeout: .now() + 20) == .success
+    check(finished && outcome.refused, "another build's saved key is refused without a dialog")
+    check(finished && outcome.restored, "a restored key is readable at the next launch")
 }
 
 /// Runs the relay against a server on this machine, since the refusal code comes from URLSession's failed handshake.
