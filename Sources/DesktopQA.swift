@@ -65,15 +65,18 @@ extension Desktop {
             // A plain page in place of the desktop, over the Dock when the alert is.
             let page = NSWindow(contentRect: NSScreen.screens[0].frame, styleMask: .borderless, backing: .buffered, defer: false)
             page.isReleasedWhenClosed = false
-            page.backgroundColor = NSColor(white: 0.90, alpha: 1)
+            page.backgroundColor = NSColor(white: 0.82, alpha: 1)
             if scene == "readme-alert" { page.level = NSWindow.Level(rawValue: 21) }
             page.orderFrontRegardless()
             backdrop = page
             if scene == "readme-drag" {
                 showComposer(editing: false)
-                s.scrub = DurationScrub(startX: 0, startY: 0, startMinutes: 1)
-                s.scrubProgress = 25; s.draftMinutes = 25; s.draftTime = "25"
-                adjustComposerWidth()
+                // Once the opening motion has settled, as for a person.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    self.s.scrub = DurationScrub(startX: 0, startY: 0, startMinutes: 1)
+                    self.s.scrubProgress = 25; self.s.draftMinutes = 25; self.s.draftTime = "25"
+                    self.adjustComposerWidth()
+                }
             } else if scene == "readme-alert" {
                 s.create("Take the bread out", due: Date().addingTimeInterval(-1), kind: .reminder)
                 s.tick()
@@ -82,12 +85,10 @@ extension Desktop {
                                                                  ("Write the intro", .task, 5, 20), ("Call Sara", .reminder, 15, 45)]
                 for (title, kind, gone, left) in samples {
                     s.change { $0.add(Entry(title: title, kind: kind, createdAt: Date().addingTimeInterval(-gone * 60),
-                                            dueAt: Date().addingTimeInterval(left * 60 + 4))) }
+                                            dueAt: Date().addingTimeInterval(left * 60 - 5))) }
                 }
                 if scene == "readme-widget" {
                     setWidget(true)
-                    s.hoverEntry = s.widgetRings.first?.id
-                    refresh()
                 } else {
                     missed.add(Entry(title: "Water the plants", kind: .reminder, dueAt: Date().addingTimeInterval(-1500)))
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.showStatusMenu() }
