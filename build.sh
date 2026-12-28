@@ -1,17 +1,44 @@
 #!/bin/zsh
+# usage: ./build.sh          universal app (Apple silicon and Intel), as released
+#        ./build.sh --fast   this Mac's architecture only, for development
+# TOCKPIN_SIGN_IDENTITY signs with a certificate from the keychain instead of ad hoc (docs/RELEASING.md).
 set -eu
 cd "${0:A:h}"
-mkdir -p build/Tockpin.app/Contents/MacOS
-cp Info.plist build/Tockpin.app/Contents/
-xcrun clang -fobjc-arc -fobjc-exceptions -mmacosx-version-min=14.0 -c Sources/DragAudio.m -o build/DragAudio.o
-xcrun swiftc -module-cache-path build/ModuleCache -swift-version 5 -enable-bare-slash-regex -O -target "$(uname -m)-apple-macos14.0" Sources/*.swift build/DragAudio.o -framework AVFoundation -o build/Tockpin.app/Contents/MacOS/Tockpin
-mkdir -p build/Tockpin.app/Contents/Resources
+archs=(arm64 x86_64)
+case ${1:-} in
+  "") ;;
+  --fast) archs=("$(uname -m)") ;;
+  *) echo "usage: ./build.sh [--fast]" >&2; exit 64 ;;
+esac
+app=build/Tockpin.app
+mkdir -p $app/Contents/MacOS build/ModuleCache
+cp Info.plist $app/Contents/
+
+compile() {
+  local arch=$1 target=$1-apple-macos14.0 out=build/obj/$1
+  mkdir -p $out
+  xcrun clang -fobjc-arc -fobjc-exceptions -target $target -c Sources/DragAudio.m -o $out/DragAudio.o
+  xcrun swiftc -module-cache-path build/ModuleCache -swift-version 5 -enable-bare-slash-regex -O -wmo -target $target \
+    Sources/*.swift $out/DragAudio.o -framework AVFoundation -o $out/Tockpin
+}
+jobs=()
+for arch in $archs; do compile $arch & jobs+=($!); done
+for job in $jobs; do wait $job; done
+xcrun lipo -create build/obj/${^archs}/Tockpin -output $app/Contents/MacOS/Tockpin
+echo "Architectures: $(xcrun lipo -archs $app/Contents/MacOS/Tockpin)"
+
+mkdir -p $app/Contents/Resources
 ./Tools/MakeIcon.sh
-cp -R Resources/Hugeicons build/Tockpin.app/Contents/Resources/
-python3 Tools/GenerateSounds.py build/Tockpin.app/Contents/Resources/SoundPack
+cp -R Resources/Hugeicons $app/Contents/Resources/
+python3 Tools/GenerateSounds.py $app/Contents/Resources/SoundPack
 # Notification Center looks up named sounds in the bundle's resource root.
-cp build/Tockpin.app/Contents/Resources/{SoundPack/reminder.wav,TockpinAlertPong.wav}
-cp build/Tockpin.app/Contents/Resources/{SoundPack/notification.wav,TockpinAlertNotification.wav}
-cp build/Tockpin.app/Contents/Resources/{SoundPack/task.wav,TockpinAlertTask.wav}
-codesign --force --sign - build/Tockpin.app
-codesign --verify --strict build/Tockpin.app
+cp $app/Contents/Resources/{SoundPack/reminder.wav,TockpinAlertPong.wav}
+cp $app/Contents/Resources/{SoundPack/notification.wav,TockpinAlertNotification.wav}
+cp $app/Contents/Resources/{SoundPack/task.wav,TockpinAlertTask.wav}
+
+# Local builds use the hardened runtime too, so a missing entitlement shows up before a signed release does.
+identity=${TOCKPIN_SIGN_IDENTITY:--}
+sign=(--force --options runtime --entitlements Tools/Tockpin.entitlements --sign $identity)
+[[ $identity == - ]] || sign+=(--timestamp)
+codesign $sign $app
+codesign --verify --strict $app
