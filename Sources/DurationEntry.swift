@@ -40,3 +40,36 @@ enum FastReminderPresets {
         }
     }
 }
+
+/// What the entry fields accept from a keyboard or the clipboard, and which way a title reads.
+enum EntryText {
+    /// Digits from any keyboard ("٢٥", "۲۵") and their separators, as the plain ones `Due` reads.
+    static func time(_ text: String) -> String {
+        String(text.map { character in
+            if let digit = character.wholeNumberValue, (0...9).contains(digit), character.unicodeScalars.count == 1,
+               character.unicodeScalars.first?.properties.numericType == .decimal { return Character(String(digit)) }
+            switch character {
+            case "٫", ",": return "."
+            case "：": return ":"
+            default: return character
+            }
+        })
+    }
+    /// Pasted text on one line, at a length the widget can lay out while the clock runs.
+    static func oneLine(_ text: String) -> String {
+        guard text.count > 500 || text.contains(where: { $0.isNewline || $0 == "\t" }) else { return text }
+        return String(text.split { $0.isNewline || $0 == "\t" }.joined(separator: " ").prefix(500))
+    }
+    /// Decided by the first letter, as the system does for a paragraph.
+    static func readsRightToLeft(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF:
+                if scalar.properties.isAlphabetic { return true }
+            default:
+                if scalar.properties.isAlphabetic { return false }
+            }
+        }
+        return false
+    }
+}

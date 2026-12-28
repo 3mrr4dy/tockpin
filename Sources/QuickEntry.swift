@@ -1,6 +1,16 @@
 import AppKit
 import SwiftUI
 
+/// The side the title field starts from. Changing it on a field that is being edited ends the editing,
+/// so it waits for the focus to leave; until then the text editor itself is aligned.
+private final class TitleSide: ObservableObject {
+    private var trailing = false
+    func alignment(rightToLeft: Bool, editing: Bool) -> TextAlignment {
+        if !editing { trailing = rightToLeft }
+        return trailing ? .trailing : .leading
+    }
+}
+
 /// The entry pill: a preset that stretches with its grip, or the duration and title fields.
 struct QuickEntry: View {
     @ObservedObject var updates: WidgetUpdates
@@ -9,6 +19,8 @@ struct QuickEntry: View {
     var focus: FocusState<Composer.Focus?>.Binding
     let transition: Animation?
     let submit: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
+    @StateObject private var titleSide = TitleSide()
 
     private var dueTime: String {
         Due.parse(s.draftTime, now: s.now)?.formatted(date: .omitted, time: .shortened) ?? ""
@@ -52,7 +64,7 @@ struct QuickEntry: View {
                     HStack(spacing: 8) {
                         Button {
                             withAnimation(transition) { s.mode = s.mode == .reminder ? .task : .reminder }
-                        } label: { modeGlyph }
+                        } label: { modeGlyph.contentShape(Rectangle().inset(by: -5)) }
                             .buttonStyle(.plain)
                             .quickEntryCursor(.pointingHand)
                             .accessibilityLabel("Reminder or task")
@@ -60,16 +72,20 @@ struct QuickEntry: View {
                             .accessibilityHint("Switches to the other")
                         HStack(spacing: 3) {
                             TextField("1", text: Binding(get: { s.draftTime }, set: { candidate in
-                                if Due.allowsPartial(candidate) { s.draftTime = candidate }
+                                let time = EntryText.time(candidate)
+                                if Due.allowsPartial(time) { s.draftTime = time }
+                                if s.draftTime != candidate { correctEditor(.time, showing: candidate) }
                             }))
-                            .textFieldStyle(.plain).focused(focus, equals: .time)
+                            .textFieldStyle(.plain).modifier(FieldOnGlass(style: s.glassStyle))
+                            .focused(focus, equals: .time)
                             .onAppear { if s.composerField == .duration { focus.wrappedValue = .time } }
                             .frame(width: QuickGeometry.timeFieldWidth(for: s.draftTime))
                             .onSubmit(submit)
                             .font(.system(size: 13, weight: .medium))
                             .accessibilityLabel("Minutes, a duration or a clock time")
+                            .accessibilityHint(dueTime.isEmpty ? "" : "Ends at \(dueTime)")
                             if focus.wrappedValue != .time, Int(s.draftTime) != nil {
-                                Button { app.focusComposerText(duration: true) } label: { minuteCaption }
+                                Button { app.focusComposerText(duration: true) } label: { minuteCaption.contentShape(Rectangle().inset(by: -4)) }
                                     .buttonStyle(.plain)
                                     .quickEntryCursor(.iBeam)
                                     .accessibilityLabel("Edit minutes")
@@ -105,8 +121,15 @@ struct QuickEntry: View {
                 }
             }
             if s.composerEditing {
-                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { s.draftTitle = $0 }))
+                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { typed in
+                    s.draftTitle = EntryText.oneLine(typed)
+                    correctEditor(.label, showing: typed)
+                }))
                     .font(.system(size: 13, weight: .medium)).textFieldStyle(.plain)
+                    .multilineTextAlignment(titleSide.alignment(rightToLeft: EntryText.readsRightToLeft(s.draftTitle),
+                                                                editing: focus.wrappedValue == .label))
+                    .lineLimit(1).truncationMode(.tail)
+                    .modifier(FieldOnGlass(style: s.glassStyle))
                     .focused(focus, equals: .label)
                     .accessibilityLabel("Title")
                     .onAppear { if s.composerField == .title { focus.wrappedValue = .label } }
@@ -116,7 +139,8 @@ struct QuickEntry: View {
                     .transition(contentTransition)
                 Button(action: submit) {
                     RoundedIcon(.enter, size: 15)
-                        .frame(width: 20)
+                        .frame(width: 20, height: 30)
+                        .contentShape(Rectangle().inset(by: -2))
                 }.buttonStyle(.plain).opacity(s.draftTitle.isEmpty ? 0.22 : 0.72)
                     .quickEntryCursor(.pointingHand)
                     .accessibilityLabel("Start")
@@ -129,7 +153,8 @@ struct QuickEntry: View {
                         let etaProgress = s.scrubProgress ?? Double(s.draftMinutes)
                         if etaProgress > 15 {
                             Text("·  " + dueTime)
-                                .font(.system(size: 12, weight: .medium)).foregroundStyle(.tertiary)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(contrast == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                                 .lineLimit(1)
                                 .opacity(DurationScrub.etaOpacity(etaProgress))
                         }
@@ -185,6 +210,23 @@ struct QuickEntry: View {
         .modifier(QuickEntrySurface(style: s.glassStyle,
                                     pinch: stretchShape.bend, radius: stretchShape.radius, rubberRim: true))
         .animation(s.scrubProgress == nil ? transition : nil, value: s.draftMinutes)
+    }
+
+    /// SwiftUI keeps showing what was typed when the binding stores something else.
+    private func correctEditor(_ field: Composer.Focus, showing typed: String) {
+        DispatchQueue.main.async {
+            let text = field == .time ? s.draftTime : s.draftTitle
+            guard focus.wrappedValue == field, let editor = app.widget.firstResponder as? NSTextView,
+                  !editor.hasMarkedText(), editor.string == typed else { return }
+            if field == .label {
+                let rightToLeft = EntryText.readsRightToLeft(text)
+                if rightToLeft != (editor.alignment == .right) { editor.alignment = rightToLeft ? .right : .left }
+            }
+            guard editor.string != text else { return }
+            let afterCaret = (editor.string as NSString).length - NSMaxRange(editor.selectedRange())
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: max(0, (text as NSString).length - afterCaret), length: 0))
+        }
     }
 
     private func updateDuration(_ minutes: Int) {

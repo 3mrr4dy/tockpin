@@ -61,16 +61,19 @@ struct TimerRing: View {
                 .accessibilityValue(reading.spoken)
                 .accessibilityHint("Opens a menu to \(row.finishLabel.lowercased()) it or add time")
                 .accessibilityAction(named: row.finishLabel) { finish() }
+                .accessibilityActions {
+                    if row.kind == .task { Button("Cancel") { withAnimation(transition) { s.finish(row, cancel: true) } } }
+                }
                 .popover(isPresented: Binding(get: { ui.timerActions == row.id && s.showWidget },
                     set: { showing in if !showing { closeMenu() } }),
                     arrowEdge: app.timerMenuEdge()) {
                     TimerMenu(row: row, finish: {
-                        closeMenu()
+                        closeMenu(keepKeyboard: true)
                         finish()
                     }, extend: { minutes in
-                        closeMenu()
+                        closeMenu(keepKeyboard: true)
                         withAnimation(transition) { s.extend(row, by: minutes) }
-                    })
+                    }, dismiss: { closeMenu(keepKeyboard: true) })
                     .onDisappear { closeMenu() }
                 }
             if hovered {
@@ -80,9 +83,10 @@ struct TimerRing: View {
                         .foregroundStyle(Color.primary)
                         .frame(width: 14, height: 14)
                         .background(.regularMaterial, in: Circle())
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .offset(x: 5, y: -5)
+                .offset(x: 10, y: -10)
                 .accessibilityLabel("Cancel \(row.title)")
                 .transition(transition == nil ? .identity : .scale(scale: 0.80).combined(with: .opacity))
             }
@@ -97,9 +101,17 @@ struct TimerRing: View {
         }
     }
 
-    private func closeMenu() {
+    /// A choice or Escape gives the keyboard back to the tray. A click elsewhere leaves it there,
+    /// and the tray then goes away as it does when it loses focus itself.
+    private func closeMenu(keepKeyboard: Bool = false) {
+        let wasOpen = app.timerMenuOwner == row.id
         if ui.timerActions == row.id { ui.timerActions = nil }
         app.setTimerMenuVisibility(false, for: row.id)
+        guard wasOpen else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            guard s.showWidget, app.timerMenuOwner == nil, !app.widget.isKeyWindow else { return }
+            if keepKeyboard { app.widget.makeKey() } else { app.widgetLostFocus() }
+        }
     }
     private func finish() {
         withAnimation(transition) { s.finish(row, cancel: row.kind == .reminder) }
@@ -107,7 +119,7 @@ struct TimerRing: View {
 
     private var taskCard: some View {
         HStack(spacing: QuickGeometry.taskCardSpacing) {
-            Text(row.title)
+            TimerTitle(row.title)
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -148,6 +160,7 @@ private struct TimerMenu: View {
     let row: Entry
     let finish: () -> Void
     let extend: (Int) -> Void
+    let dismiss: () -> Void
 
     private var endTime: String {
         let time = row.dueAt.formatted(date: .omitted, time: .shortened)
@@ -159,8 +172,9 @@ private struct TimerMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).fontWeight(.medium).lineLimit(2)
+                TimerTitle(row.title).fontWeight(.medium).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: EntryText.readsRightToLeft(row.title) ? .trailing : .leading)
                 Text(endTime).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
@@ -182,10 +196,11 @@ private struct TimerMenu: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
-        .onKeyPress(keys: [.downArrow, .upArrow, .return, .space]) { press in
+        .onKeyPress(keys: [.downArrow, .upArrow, .return, .space, .escape]) { press in
             switch press.key {
             case .downArrow: choice.index = min(Self.extensions.count, (choice.index ?? -1) + 1)
             case .upArrow: choice.index = max(0, (choice.index ?? Self.extensions.count + 1) - 1)
+            case .escape: dismiss()
             default:
                 guard let index = choice.index else { return .ignored }
                 if index == 0 { finish() } else { extend(Self.extensions[index - 1]) }

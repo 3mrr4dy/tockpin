@@ -31,7 +31,7 @@ enum QuickGeometry {
     static func timeFieldWidth(for text: String) -> CGFloat {
         let count = CGFloat(max(1, text.count))
         if isMinutes(text) { return count * 9 }
-        return text.count > 3 ? max(60, count * 8) : count * 8 + 8
+        return min(72, count * 8 + (text.count > 3 ? 6 : 8))
     }
     private static func isMinutes(_ text: String) -> Bool { text.utf8.allSatisfy { (48...57).contains($0) } }
 
