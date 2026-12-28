@@ -62,7 +62,9 @@ struct Timeline {
     }
     mutating func extend(_ id: UUID, seconds: Double, now: Date = Date()) {
         guard let i = running.firstIndex(where: { $0.id == id }) else { return }
-        running[i].dueAt = max(now, running[i].dueAt).addingTimeInterval(seconds); running[i].alerted = false
+        // A due timer counts from now, even if the clock has since moved back behind its deadline.
+        let start = running[i].alerted ? now : max(now, running[i].dueAt)
+        running[i].dueAt = start.addingTimeInterval(seconds); running[i].alerted = false
     }
     mutating func finish(_ id: UUID, cancelled: Bool = false, now: Date = Date()) {
         guard let i = running.firstIndex(where: { $0.id == id }) else { return }
@@ -137,7 +139,10 @@ enum Due {
             guard let date = calendar.date(bySettingHour: h, minute: minute, second: 0, of: now,
                                            matchingPolicy: .strict),
                   calendar.isDate(date, inSameDayAs: now) else { return .invalid }
-            return date > now ? .future(date) : .elapsed
+            if date > now { return .future(date) }
+            // The hour that repeats when daylight saving ends.
+            let again = date.addingTimeInterval(3600), clock = calendar.dateComponents([.hour, .minute], from: again)
+            return again > now && clock.hour == h && clock.minute == minute ? .future(again) : .elapsed
         }
         // "1h 15m", "1.5h", "90s"; "1h 15" can only mean minutes.
         let units = s.wholeMatch(of: /[0-9.]+\s*h\s*[0-9]+/) == nil ? s : s + "m"

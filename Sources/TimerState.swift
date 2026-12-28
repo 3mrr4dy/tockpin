@@ -162,6 +162,9 @@ enum ComposerField: Equatable { case title, duration }
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     private let store: TimelineStore
     private var canWrite = true
+    /// Something in `timeline` could not be written yet.
+    private var unsaved = false
+    private var saveFailure: String?
     private var inFlight = Set<UUID>()
 
     init(url: URL, prefs: UserDefaults) {
@@ -207,28 +210,45 @@ enum ComposerField: Equatable { case title, duration }
         fastReminderMinutes = presets
     }
     var color: Color { switch tint { case "Blue": .blue; case "Green": .green; case "Orange": .orange; default: .purple } }
-    func change(notify: Bool = true, _ body: (inout Timeline) -> Void) {
+    private func save(_ next: inout Timeline) -> Bool {
+        do { try store.save(&next) }
+        catch {
+            saveFailure = "Could not save: \(error.localizedDescription)"
+            self.error = saveFailure
+            return false
+        }
+        unsaved = false
+        if saveFailure != nil && error == saveFailure { error = nil }
+        saveFailure = nil
+        return true
+    }
+    /// `keep` applies the change even when it can't be written; the next save includes it.
+    func change(notify: Bool = true, keep: Bool = false, _ body: (inout Timeline) -> Void) {
         guard canWrite else {
             error = "Nothing was changed, because your saved timers could not be read. The original file was kept."
             return
         }
         var next = timeline; body(&next)
-        do {
-            try store.save(&next)
-            timeline = next
-            if notify { onChange?() }
+        if !save(&next) {
+            guard keep else { return }
+            unsaved = true
         }
-        catch { self.error = "Could not save: \(error.localizedDescription)" }
+        timeline = next
+        if notify { onChange?() }
+    }
+    func retrySave() {
+        guard unsaved else { return }
+        var next = timeline
+        if save(&next) { timeline = next }
     }
     func tick() {
         now = Date()
         if timeline.running.contains(where: { !$0.alerted && $0.dueAt <= now }) {
             var next = timeline; next.reconcile(at: now)
-            // The alert is shown even when it can't be saved; the next save includes it.
-            do { try store.save(&next) }
-            catch { self.error = "Could not save: \(error.localizedDescription)" }
+            // The alert is shown even when it can't be saved.
+            if !save(&next) { unsaved = true }
             timeline = next
-        }
+        } else { retrySave() }
         onChange?()
     }
     @discardableResult
@@ -255,13 +275,8 @@ enum ComposerField: Equatable { case title, duration }
         let (reply, modified) = updated.applyRemoteReminder(command, at: receivedAt)
         guard modified else { return reply }
         guard canWrite else { return .rejecting(command.id) }
-        do {
-            try store.save(&updated)
-            timeline = updated
-        } catch {
-            self.error = "Could not save: \(error.localizedDescription)"
-            return .rejecting(command.id)
-        }
+        guard save(&updated) else { return .rejecting(command.id) }
+        timeline = updated
         now = receivedAt
         if sync && command.type == "create_reminder" { syncEntry(command.id, mayCreate: true) }
         if let cancelled = command.reminderId, reply.status == "cancelled" {
@@ -275,11 +290,12 @@ enum ComposerField: Equatable { case title, duration }
     func extend(_ item: Entry, by minutes: Int) {
         let extendedAt = Date()
         now = extendedAt
-        change { $0.extend(item.id, seconds: Double(minutes) * 60, now: extendedAt) }
+        change(keep: true) { $0.extend(item.id, seconds: Double(minutes) * 60, now: extendedAt) }
         if sync { syncEntry(item.id, mayCreate: true) }
     }
     func finish(_ item: Entry, cancel: Bool = false, mirrorToReminders: Bool = true) {
-        change { $0.finish(item.id, cancelled: cancel) }
+        // Refusing this would leave a full-screen alert that can't be closed.
+        change(keep: true) { $0.finish(item.id, cancelled: cancel) }
         if sync && mirrorToReminders { syncEntry(item.id, mayCreate: false) }
     }
     func enableSync() {
@@ -339,7 +355,7 @@ enum ComposerField: Equatable { case title, duration }
                 reminder.alarms = [EKAlarm(absoluteDate: current.dueAt)]
                 try eventStore.save(reminder, commit: true)
                 if current.reminderID != reminder.calendarItemIdentifier {
-                    change { $0.setSyncID(id, reminder.calendarItemIdentifier) }
+                    change(keep: true) { $0.setSyncID(id, reminder.calendarItemIdentifier) }
                 }
             } catch { self.error = "Apple Reminders: \(error.localizedDescription)" }
         }
