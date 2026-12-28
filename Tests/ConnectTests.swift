@@ -78,19 +78,16 @@ private func runKeychainTests(_ check: (Bool, String) -> Void) throws {
     other.arguments = ["add-generic-password", "-s", service, "-a", account, "-w", "older build"]
     try other.run()
     other.waitUntilExit()
-    fputs("security exited \(other.terminationStatus) \(Date())\n", stderr)
     guard other.terminationStatus == 0 else { return print("SKIP: this Mac has no login keychain to test with") }
     // On its own thread, because a Keychain dialog would wait for an answer that never comes here.
     final class Outcome: @unchecked Sendable { var refused = false, restored = false }
     let outcome = Outcome(), answered = DispatchSemaphore(value: 0)
     Thread.detachNewThread {
         do { _ = try SavedSecret.read(service: service, account: account, interactive: false) } catch { outcome.refused = true }
-        fputs("read \(Date())\n", stderr)
         let own = Data("this build".utf8)
         try? SavedSecret.replace(own, service: service, account: account)
-        fputs("replaced \(Date())\n", stderr)
         outcome.restored = (try? SavedSecret.read(service: service, account: account, interactive: false)) == own
-        fputs("read again \(Date())\n", stderr)
+        _ = SavedSecret.delete(service: service, account: account)
         answered.signal()
     }
     let finished = answered.wait(timeout: .now() + 20) == .success
