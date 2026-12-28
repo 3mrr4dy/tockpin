@@ -256,6 +256,7 @@ struct AlarmView: View {
         }
         .font(.system(size: metrics.actionFont, weight: .semibold))
         .foregroundStyle(.white)
+        .padding(.horizontal, 12)
         .frame(width: primary ? metrics.primaryWidth : metrics.secondaryWidth, height: metrics.actionHeight)
     }
 }
