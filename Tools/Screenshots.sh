@@ -18,4 +18,27 @@ for scene in welcome-1 welcome-2 welcome-3 settings-banner settings-error assist
 tabs=(general widget notifications focus assistants shortcuts about)
 for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
 shoot settings-widget-dark --settings-tab=1 --dark
+
+# The README's pictures: one region of a plain page, at 2x when the display has such a mode.
+# On CI this switches the display, so it comes last.
+width=$(swift - <<'SWIFT'
+import CoreGraphics
+import Foundation
+let display = CGMainDisplayID()
+let all = CGDisplayCopyAllDisplayModes(display, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
+let sharp = all.filter { $0.pixelWidth == 2 * $0.width && (900...1500).contains($0.width) }.max { $0.width < $1.width }
+for mode in all { FileHandle.standardError.write("mode \(mode.width)x\(mode.height) pixels \(mode.pixelWidth)\n".data(using: .utf8)!) }
+if ProcessInfo.processInfo.environment["CI"] != nil, let sharp {
+    var change: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&change)
+    CGConfigureDisplayWithDisplayMode(change, display, sharp, nil)
+    CGCompleteDisplayConfiguration(change, .forSession)
+}
+print(CGDisplayBounds(display).width.formatted(.number.grouping(.never)))
+SWIFT
+)
+echo "README display width: $width"
+sleep 3
+for scene in readme-widget readme-drag readme-alert readme-menu; do shoot "$scene" --scene=$scene; done
+for f in "$out"/readme-*.png; do echo "SHOT-BEGIN $(basename "$f" .png)-png"; base64 -i "$f" -b 3000; echo "SHOT-END"; done # TEMP
 ls "$out"
