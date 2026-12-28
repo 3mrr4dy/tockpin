@@ -5,11 +5,12 @@ struct DeliveryLog {
     private enum State { case sending, posted, failed }
     private var states: [UUID: State]
 
-    /// `pending` must be read before the first tick: only timers that were already due when the ledger
-    /// was saved had their notification posted, the rest came due while the app was closed.
-    init(pending: [Entry], fullScreen: Bool) {
-        states = fullScreen ? [:] : Dictionary(pending.map { ($0.id, .posted) }, uniquingKeysWith: { first, _ in first })
+    /// `posted` holds what an earlier launch handed to Notification Center. A timer saved as due is not
+    /// enough to go by: the app may have stopped before its alert, or its notification was refused.
+    init(posted: Set<UUID> = []) {
+        states = Dictionary(uniqueKeysWithValues: posted.map { ($0, .posted) })
     }
+    var posted: Set<UUID> { Set(states.filter { $0.value == .posted }.keys) }
 
     /// Posted, or on its way.
     func covers(_ id: UUID) -> Bool { states[id] == .posted || states[id] == .sending }

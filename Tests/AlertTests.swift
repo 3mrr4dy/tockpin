@@ -12,21 +12,22 @@ func runAlertTests() throws {
 
     let answered = entry("Posted last time", dueIn: -300, alerted: true)
     let closedApp = entry("Came due while closed", dueIn: -60)
-    var ledger = Timeline(running: [answered, closedApp])
-    var log = DeliveryLog(pending: ledger.pending, fullScreen: false)
+    let interrupted = entry("App stopped before its notification", dueIn: -200, alerted: true)
+    var ledger = Timeline(running: [answered, closedApp, interrupted])
+    var log = DeliveryLog(posted: [answered.id])
     ledger.reconcile(at: now)
-    check(ledger.pending.filter { log.begin($0.id) }.map(\.id) == [closedApp.id],
-          "a relaunch posts only what came due while the app was closed")
+    check(ledger.pending.filter { log.begin($0.id) }.map(\.id) == [interrupted.id, closedApp.id],
+          "a relaunch posts what never reached Notification Center, and nothing twice")
+    log.finish(interrupted.id, posted: true)
+    check(log.posted == [answered.id, interrupted.id], "only delivered notifications count as posted")
     check(ledger.pending.allSatisfy { !log.begin($0.id) }, "each due timer is posted once")
-    check(!DeliveryLog(pending: ledger.pending, fullScreen: true).covers(answered.id),
-          "a relaunch with full-screen alerts still shows what is waiting")
 
     check(log.covers(closedApp.id) && !log.failed(closedApp.id), "a notification on its way needs no other alert")
     log.finish(closedApp.id, posted: false)
     check(log.failed(closedApp.id) && !log.covers(closedApp.id), "a refused notification asks for the full-screen alert")
     log.forgetFailures()
     check(log.begin(closedApp.id) && !log.begin(answered.id), "allowing notifications retries only the refused ones")
-    check(log.prune(keeping: [closedApp]) == [answered.id] && log.begin(answered.id),
+    check(log.prune(keeping: [closedApp]) == [answered.id, interrupted.id] && log.begin(answered.id),
           "a snoozed timer can be posted again when it comes due")
     let late = UUID()
     log.finish(late, posted: true)
