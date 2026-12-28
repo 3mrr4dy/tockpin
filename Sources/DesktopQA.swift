@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import EventKit
 import Carbon
@@ -82,6 +83,34 @@ extension Desktop {
             return view.subviews.lazy.compactMap { handle(in: $0) }.first
         }
         func spin(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        /// Runs the app until `done`, however slow the machine is, and fails if it never happens.
+        func wait(_ done: () -> Bool) -> Bool {
+            let end = ProcessInfo.processInfo.systemUptime + 5
+            while !done() {
+                guard ProcessInfo.processInfo.systemUptime < end else { return false }
+                spin(0.01)
+            }
+            return true
+        }
+        func hidden() -> Bool { !widget.isVisible && !s.showWidget }
+        func drawn() -> Bool {
+            widget.isVisible && s.showWidget && s.composerOpen && statusDismissal == nil && composerRelease == nil &&
+                s.statusOpenProgress == 1 && s.statusExitProgress == 0 && !s.measuredStatusOpening && !s.statusEntryCondensed &&
+                s.statusControlVisible && s.composerControlsVisible && widget.alphaValue > 0.95
+        }
+        func settledWidth() -> Bool { composerRelease == nil && abs(widget.frame.width - s.widgetWidth) < 1 }
+        // The order in which the entry's parts change, so a check doesn't depend on when it looks.
+        var stages: [String] = []
+        let recorders = [
+            s.$composerOpen.removeDuplicates().dropFirst().sink { stages.append($0 ? "open" : "closed") },
+            s.$statusOpenProgress.removeDuplicates().dropFirst().sink { if $0 > 0 && $0 < 1 && stages.last != "shell" { stages.append("shell") } },
+            s.$statusControlVisible.removeDuplicates().dropFirst().sink { stages.append($0 ? "control shown" : "control hidden") },
+            s.$composerControlsVisible.removeDuplicates().dropFirst().sink { stages.append($0 ? "content shown" : "content hidden") }
+        ]
+        func ordered(_ expected: [String]) -> Bool {
+            let found = expected.map { stages.firstIndex(of: $0) }
+            return !found.contains(nil) && zip(found, found.dropFirst()).allSatisfy { $0! < $1! }
+        }
         guard motionEnabled, let host = widget.contentView else {
             print("Motion probe requires an active display with Reduce Motion off.")
             exit(2)
@@ -93,16 +122,17 @@ extension Desktop {
         check(widget.isVisible && !s.pinWidget, "primary click shows the native host without pinning")
         if statusOpening != nil {
             check(!s.composerOpen && !s.statusControlVisible, "a non-key host gets focus before editor reveal")
-            spin(0.09)
+            updateIdleHide(delayOverride: 0)
+            check(idleHideTimer == nil, "the idle clock waits until the editor has opened")
         }
-        check(s.composerOpen && !s.statusControlVisible && !s.composerControlsVisible,
+        check(wait { s.composerOpen && s.statusControlVisible && s.composerControlsVisible } &&
+              ordered(["content hidden", "open", "shell", "control shown"]) && ordered(["shell", "content shown"]),
               "editor reveal stages the shell before either control")
-        spin(0.13)
-        check(s.statusControlVisible && s.composerControlsVisible, "close control and capsule text share the menu-bar reveal stage")
-        spin(0.40)
-        check(widget.alphaValue > 0.95 && abs(widget.frame.minY - entryFrame.minY) < 1, "menu-bar reveal fades to full alpha without vertical drift")
+        check(stages.firstIndex(of: "control shown").map { stages.dropFirst($0 + 1).first == "content shown" } == true,
+              "close control and capsule text share the menu-bar reveal stage")
+        if smokeFailed { print("     reveal order: \(stages)") }
+        check(wait(drawn) && abs(widget.frame.minY - entryFrame.minY) < 1, "menu-bar reveal fades to full alpha without vertical drift")
         toggleFromStatusItem()
-        spin(0.07)
         check(widget.isVisible && s.showWidget && s.statusExitProgress == 1 && statusDismissal != nil,
               "the menu-bar shell and close control contract inside the still-visible host")
         toggleFromStatusItem()
@@ -110,63 +140,113 @@ extension Desktop {
         check(widget.isVisible && widget.alphaValue > 0.95 && s.statusExitProgress == 0 && statusDismissal == nil,
               "reopening during contraction cancels the hide and restores both controls")
         toggleFromStatusItem()
-        spin(0.39)
-        check(!widget.isVisible && !s.showWidget && widget.ignoresMouseEvents && hideWidgetTimer == nil,
+        var fadedAgain = false
+        check(wait { fadedAgain = fadedAgain || hideWidgetTimer != nil; return hidden() } &&
+              widget.ignoresMouseEvents && !fadedAgain,
               "the native window is removed after the contraction without a second fade")
         toggleFromStatusItem()
-        spin(0.55)
-        check(widget.isVisible && widget.alphaValue > 0.95 && s.statusExitProgress == 0,
+        check(wait(drawn),
               "a fresh open after the exit replays the shell and controls")
         let existing = s.timeline.active.count
         s.create("Existing timer during close", due: Date().addingTimeInterval(180), keepComposer: true)
         if s.showWidget { dismissTransientWidget() }
-        spin(0.42)
-        check(!s.composerOpen && s.timeline.active.count == existing + 1,
+        check(wait(hidden) && !s.composerOpen && s.timeline.active.count == existing + 1,
               "closing an unused editor leaves existing timers running, not a stale composer")
         if let row = s.timeline.active.first(where: { $0.title == "Existing timer during close" }) { s.finish(row) }
         toggleFromStatusItem()
-        spin(0.84)
+        check(wait(drawn), "the editor opens again after closing over a running timer")
         let activeBeforeTransientSave = s.activeWidgetRings.count
+        let savedAt = ProcessInfo.processInfo.systemUptime
         startTimer("Transient motion test", due: Date().addingTimeInterval(120), transition: nil)
         check(s.showWidget && !s.composerOpen && s.widgetRings.count == activeBeforeTransientSave + 1 &&
               s.showingSavedPreview && s.showsEntryControl,
               "transient save reveals the new ring and add control")
-        spin(0.24)
-        check(widget.isVisible && s.showingSavedPreview, "confirmation stays visible briefly after save")
-        spin(0.76)
-        check(!widget.isVisible && !s.composerOpen && !s.showingSavedPreview &&
+        var confirmed = true
+        check(wait { if s.showWidget { confirmed = confirmed && widget.isVisible && s.showingSavedPreview }; return !s.showWidget } &&
+              confirmed && ProcessInfo.processInfo.systemUptime - savedAt >= TransientSavePreview.visibleTime - 0.02,
+              "confirmation stays visible briefly after save")
+        check(wait(hidden) && !s.composerOpen && !s.showingSavedPreview &&
               s.activeWidgetRings.count == activeBeforeTransientSave + 1,
               "confirmation hides without stopping the running reminder")
         if let row = s.timeline.active.first(where: { $0.title == "Transient motion test" }) { s.finish(row) }
         toggleFromStatusItem()
-        if statusOpening != nil { spin(0.09) }
+        check(wait { s.composerOpen }, "the editor opens before the idle check")
         idleHideTimer?.invalidate(); idleHideTimer = nil
         s.idleHideSeconds = 5
         updateIdleHide(delayOverride: 0.05)
-        spin(0.43)
-        check(!widget.isVisible && !s.composerOpen, "idle entry hides and leaves no orphan add button")
+        check(wait(hidden) && !s.composerOpen, "idle entry hides and leaves no orphan add button")
         toggleFromStatusItem()
-        if statusOpening != nil { spin(0.09) }
+        check(wait { s.composerOpen }, "the editor opens before the draft check")
         focusComposerText()
         s.draftTitle = "Keep this draft"
         updateIdleHide(delayOverride: 0.03)
         spin(0.13)
         check(widget.isVisible && s.draftTitle == "Keep this draft", "idle expiry never discards an active draft")
         setComposer(false)
+        dismissTransientWidget()
+        _ = wait(hidden)
+
+        for _ in 1...7 { toggleFromStatusItem(); spin(0.04) }
+        check(wait(drawn), "seven quick menu-bar clicks end with the entry open and fully drawn")
+        toggleFromStatusItem()
+        check(wait(hidden), "the eighth click hides it")
+
+        func finishTimer(_ title: String) -> Bool {
+            guard let row = s.timeline.active.first(where: { $0.title == title }) else { return false }
+            s.finish(row)
+            return true
+        }
+        toggleFromStatusItem()
+        _ = wait(drawn)
+        focusComposerText()
+        toggleFromStatusItem()
+        startTimer("Saved while closing", due: Date().addingTimeInterval(120), transition: nil)
+        spin(EntryMotion.statusPanelExit + 0.08)
+        check(widget.isVisible && s.statusExitProgress == 0 && s.showingSavedPreview,
+              "a timer saved while the panel closes still gets its confirmation")
+        check(wait(hidden) && finishTimer("Saved while closing"), "a timer saved while the panel closes keeps running")
+
+        toggleFromStatusItem()
+        _ = wait { s.composerOpen }
+        startTimer("Saved while opening", due: Date().addingTimeInterval(120), transition: nil)
+        check(s.statusOpenProgress == 1 && !s.measuredStatusOpening && s.statusControlVisible && s.composerControlsVisible,
+              "a timer saved while the panel opens leaves nothing half drawn")
+        check(wait(hidden) && finishTimer("Saved while opening"), "a timer saved while the panel opens keeps running")
+
+        toggleFromStatusItem()
+        _ = wait(drawn)
+        toggleFromStatusItem()
+        closeQuickEntry()
+        toggleFromStatusItem()
+        check(wait(drawn), "reopening after Escape interrupts the exit shows the entry again")
+        toggleFromStatusItem()
+        showComposer(editing: false)
+        spin(EntryMotion.statusPanelExit + 0.08)
+        check(drawn(), "opening the entry from elsewhere cancels an exit already under way")
+        toggleFromStatusItem()
+        _ = wait(hidden)
+
+        toggleFromStatusItem()
+        _ = wait { s.composerOpen }
+        s.draftTitle = "Half open"
+        dismissTransientWidget()
+        _ = wait(hidden)
+        toggleFromStatusItem()
+        check(wait(drawn) && s.draftTitle == "Half open", "a draft hidden mid-opening comes back whole")
+        setComposer(false)
         setWidgetPinned(true)
         spin(0.20)
         let samples: [[Double]] = [[10, 12, 14], [30, 60, 140], [10, 160, 85], [20, 120, 0]]
         for offsets in samples {
             setWidget(true)
+            stages = []
             toggleComposer(transition: .spring(response: 0.35, dampingFraction: 0.83))
             let widthAtOpen = widget.frame.width
             check(s.composerOpen && !s.composerControlsVisible && widget.frame.width == widthAtOpen,
                   "open shows the shell before the controls while the native panel holds its width")
-            spin(0.22)
-            check(s.composerControlsVisible, "quick-entry controls appear after the shell")
-            spin(0.80)
-            check(composerRelease == nil && abs(widget.frame.width - s.widgetWidth) < 1,
-                  "opening settles to final width")
+            check(wait { s.composerControlsVisible } && ordered(["content hidden", "open", "content shown"]),
+                  "quick-entry controls appear after the shell")
+            check(wait(settledWidth), "opening settles to final width")
             host.layoutSubtreeIfNeeded()
             guard let knob = handle(in: host) else { check(false, "native grip mounted before test"); continue }
             let start = widget.convertPoint(toScreen: knob.convert(NSPoint(x: knob.bounds.midX, y: knob.bounds.midY), to: nil))
@@ -199,11 +279,9 @@ extension Desktop {
             check(s.composerEditing && s.composerField == nil &&
                   s.draftMinutes == 1 + Int(last / DurationScrub.pointsPerMinute),
                   "release shows editor immediately without stealing text focus: \(offsets)")
-            spin(0.57)
-            check(s.composerEditing && s.composerField == .title && widget.firstResponder is NSTextView,
+            check(wait { s.composerField == .title && widget.firstResponder is NSTextView } && s.composerEditing,
                   "title editor gains keyboard focus after the release: \(offsets)")
-            spin(1.0)
-            check(composerRelease == nil && abs(widget.frame.width - s.widgetWidth) < 1, "release space returns to final editor width")
+            check(wait(settledWidth), "release space returns to final editor width")
             if last == 85 {
                 let deadline = Date().addingTimeInterval(120)
                 startTimer("Motion test", due: deadline, transition: .spring(response: 0.35, dampingFraction: 0.83))
@@ -212,8 +290,7 @@ extension Desktop {
                 check(!s.composerOpen && s.widgetRings.count == 1 && !s.showsEntryControl &&
                       composerRelease != nil && widget.frame.width == widthAtSubmit,
                       "submit swaps editor for a single ring while the native panel holds its width")
-                spin(1.0)
-                check(composerRelease == nil && abs(widget.frame.width - s.widgetWidth) < 1,
+                check(wait(settledWidth),
                       "submit settles straight to the final ring layout")
                 if let row = s.widgetRings.first { s.finish(row) }
             }
@@ -221,32 +298,28 @@ extension Desktop {
             spin(0.45)
         }
         toggleComposer(transition: .spring(response: 0.35, dampingFraction: 0.83))
-        spin(1.0)
+        _ = wait { s.composerControlsVisible && settledWidth() }
+        stages = []
         toggleComposer(transition: .spring(response: 0.35, dampingFraction: 0.83))
         let closeWidth = widget.frame.width
-        spin(0.025)
         check(s.composerOpen && !s.composerControlsVisible && widget.frame.width == closeWidth,
               "closing hides the controls before collapsing the shell")
-        spin(0.75)
-        check(!s.composerOpen && composerRelease == nil && abs(widget.frame.width - s.widgetWidth) < 1,
+        check(wait { !s.composerOpen && settledWidth() } && ordered(["content hidden", "closed"]),
               "closing settles to idle without leaving a second resize")
         s.mode = .reminder
         s.create("تذكير تجريبي طويل لاختبار تنبيه ملء الشاشة", due: Date().addingTimeInterval(-1))
         s.tick()
         if let surface = overlays.first?.contentView as? AlertSurface {
             check(surface.presentationBegan && !surface.contentRevealBegan, "alert backdrop begins before the independently animated title and buttons")
-            spin(0.78)
-            check(surface.contentRevealBegan && abs(surface.backdrop.alphaValue - AlertSurface.backdropAlpha) < 0.02 && surface.content.alphaValue > 0.95,
+            check(wait { surface.contentRevealBegan && abs(surface.backdrop.alphaValue - AlertSurface.backdropAlpha) < 0.02 && surface.content.alphaValue > 0.95 },
                   "alert background and Arabic content reach the final visible state")
             clearOverlays(animated: true)
-            spin(0.08)
             check(surface.exitPhase == 1, "alert starts by retiring the text")
-            spin(0.26)
-            check(surface.exitPhase == 2, "alert backdrop starts fading while the text is still moving")
-            spin(0.62)
-            check(surface.exitPhase == 4, "alert removes the panel when the backdrop fade ends")
+            check(wait { surface.exitPhase != 1 } && surface.exitPhase == 2, "alert backdrop starts fading while the text is still moving")
+            check(wait { surface.exitPhase != 2 } && surface.exitPhase == 4, "alert removes the panel when the backdrop fade ends")
         } else { check(false, "native motion alert surface is mounted") }
         clearOverlays()
+        recorders.forEach { $0.cancel() }
         try? FileManager.default.removeItem(at: s.url.deletingLastPathComponent())
         exit(smokeFailed ? 1 : 0)
     }

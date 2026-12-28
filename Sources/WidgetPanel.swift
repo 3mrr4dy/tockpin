@@ -136,15 +136,7 @@ extension Desktop {
 
     func setWidgetPinned(_ pinned: Bool) {
         if pinned { endSavedPreview() }
-        if pinned && statusDismissal != nil {
-            cancelStatusDismissal()
-            withAnimation(motionEnabled ? statusComposerCloseMotion : nil) {
-                s.statusEntryCondensed = false
-                s.statusExitProgress = 0
-                s.statusControlVisible = true
-                s.composerControlsVisible = true
-            }
-        }
+        if pinned { cancelStatusExit(motionEnabled ? statusComposerCloseMotion : nil) }
         s.pinWidget = pinned
         setWidget(pinned)
         updateIdleHide()
@@ -170,11 +162,13 @@ extension Desktop {
             else if s.statusEntryCondensed {
                 withAnimation(motionEnabled ? .easeOut(duration: 0.19) : nil) {
                     s.statusEntryCondensed = false
+                    s.statusExitProgress = 0
                     s.statusControlVisible = true
-                    if s.composerOpen { s.composerControlsVisible = true }
                 }
             }
             if s.composerOpen {
+                settleStatusOpening()
+                composerRelease = nil
                 s.now = Date()
                 scheduleTick()
             }

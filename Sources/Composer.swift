@@ -17,6 +17,29 @@ extension Desktop {
         statusDismissal = nil
     }
 
+    /// Brings the panel back when something needs it while it is contracting.
+    func cancelStatusExit(_ motion: Animation? = .easeOut(duration: 0.19)) {
+        guard statusDismissal != nil else { return }
+        cancelStatusDismissal()
+        withAnimation(motion) {
+            s.statusExitProgress = 0
+            s.statusEntryCondensed = false
+            s.statusControlVisible = true
+            s.composerControlsVisible = true
+        }
+    }
+
+    /// Ends an opening that was cut short, so the entry is never left half drawn.
+    func settleStatusOpening() {
+        statusOpeningFrames?.invalidate()
+        statusOpeningFrames = nil
+        s.statusShellOpening = false
+        s.measuredStatusOpening = false
+        s.statusOpenProgress = 1
+        s.statusControlVisible = true
+        s.composerControlsVisible = true
+    }
+
     private func beginStatusDismissal(discardComposer: Bool = false) {
         guard motionEnabled else {
             dismissTransientWidget(discardComposer: discardComposer)
@@ -59,13 +82,7 @@ extension Desktop {
                     dismissTransientWidget()
                 }
             } else if statusDismissal != nil {
-                cancelStatusDismissal()
-                withAnimation(.easeOut(duration: 0.19)) {
-                    s.statusExitProgress = 0
-                    s.statusEntryCondensed = false
-                    s.statusControlVisible = true
-                    s.composerControlsVisible = true
-                }
+                cancelStatusExit()
                 if !widget.isKeyWindow { widget.makeKeyAndOrderFront(nil) }
                 noteEntryInteraction()
             } else if s.pinWidget && s.composerOpen {
@@ -187,7 +204,7 @@ extension Desktop {
             return
         }
         if fromStatusItem && !s.pinWidget && s.widgetRings.isEmpty {
-            beginMeasuredStatusOpening(envelope: envelope)
+            beginMeasuredStatusOpening()
             return
         }
         composerReveal?.invalidate()
@@ -211,7 +228,7 @@ extension Desktop {
             }
         }
     }
-    private func beginMeasuredStatusOpening(envelope: UUID) {
+    private func beginMeasuredStatusOpening() {
         composerReveal?.invalidate()
         statusOpeningFrames?.invalidate()
         s.measuredStatusOpening = true
@@ -219,6 +236,19 @@ extension Desktop {
         s.statusControlVisible = false
         s.composerControlsVisible = false
         showComposer(editing: false)
+        // Mounting the editor can outlast the reveal on a busy Mac. Start counting
+        // once it is on screen, or the shell and controls would appear all at once.
+        let mounted = Timer(timeInterval: 1.0 / 60.0, repeats: false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.statusOpeningFrames === timer else { return }
+                self.runStatusOpeningFrames()
+            }
+        }
+        RunLoop.main.add(mounted, forMode: .common)
+        statusOpeningFrames = mounted
+    }
+
+    private func runStatusOpeningFrames() {
         // Render from monotonic time in the common run-loop modes, including
         // while the panel becomes key. No queued SwiftUI animation is needed
         // to turn the first visible shell frame into the rest of the reveal.
@@ -230,18 +260,16 @@ extension Desktop {
                     return
                 }
                 let seconds = ProcessInfo.processInfo.systemUptime - began
-                self.s.statusOpenProgress = CGFloat(min(1, seconds / EntryMotion.statusOpenDuration))
+                let progress = CGFloat(min(1, seconds / EntryMotion.statusOpenDuration))
+                if self.s.statusOpenProgress != progress { self.s.statusOpenProgress = progress }
                 if seconds >= 0.12 && self.statusDismissal == nil && !self.s.composerControlsVisible {
                     self.s.statusControlVisible = true
                     self.s.composerControlsVisible = true
                 }
-                guard self.s.statusOpenProgress == 1 else { return }
-                timer.invalidate()
-                self.statusOpeningFrames = nil
-                if self.s.statusControlVisible && self.s.composerControlsVisible {
-                    self.s.measuredStatusOpening = false
-                }
-                if self.statusDismissal == nil { self.releaseComposerSpace(envelope) }
+                // A second click may be closing the panel, and a third may bring it back.
+                guard progress == 1, self.statusDismissal == nil else { return }
+                self.settleStatusOpening()
+                if let id = self.composerRelease?.id { self.releaseComposerSpace(id) }
             }
         }
         RunLoop.main.add(clock, forMode: .common)
@@ -264,6 +292,7 @@ extension Desktop {
             cancelStatusOpening()
             s.statusControlVisible = true
         }
+        cancelStatusExit()
         setWidget(true)
         if !s.composerOpen { s.mode = s.defaultMode }
         s.composerEditing = editing
@@ -279,6 +308,7 @@ extension Desktop {
     }
     func focusComposerText(duration: Bool = false, afterPresetExpansion: Bool = false) {
         guard s.composerOpen else { return }
+        cancelStatusExit()
         pendingPresetFocus = nil
         cancelStretchFocus()
         composerReveal?.invalidate()
@@ -309,6 +339,9 @@ extension Desktop {
         cancelStretchFocus()
         composerReveal?.invalidate()
         composerClosing = false
+        // Return can arrive while the panel is still opening or already closing.
+        cancelStatusExit()
+        settleStatusOpening()
 
         let transient = !s.pinWidget
         // A successful transient save reveals the new ring and add control
@@ -324,6 +357,7 @@ extension Desktop {
             }
             saved = committed
         } else {
+            composerRelease = nil
             saved = withAnimation(transition) {
                 if transient { s.showingSavedPreview = true }
                 return s.create(title, due: due)
