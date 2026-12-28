@@ -2,6 +2,7 @@
 # Opens each screen of build/Tockpin.app with sample data and captures the display.
 # usage: Tools/Screenshots.sh build/shots
 set -u
+region=()
 cd "${0:A:h}/.."
 out=${1:?usage: Tools/Screenshots.sh build/shots}
 mkdir -p "$out"
@@ -9,7 +10,7 @@ shoot() {
   local name=$1; shift
   build/Tockpin.app/Contents/MacOS/Tockpin --visual-fixture "$@" & local pid=$!
   sleep 4
-  screencapture -x "$out/$name.png" || echo "::warning::Couldn't capture $name"
+  screencapture -x $region "$out/$name.png" || echo "::warning::Couldn't capture $name"
   kill $pid 2>/dev/null; wait $pid 2>/dev/null
 }
 for scene in widget timers timer-menu composer drag editor invalid late save-failed alert alert-task history upcoming welcome menu; do shoot "$scene" --scene=$scene; done
@@ -18,4 +19,13 @@ for scene in welcome-1 welcome-2 welcome-3 settings-banner settings-error assist
 tabs=(general widget notifications focus assistants shortcuts about)
 for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
 shoot settings-widget-dark --settings-tab=1 --dark
+
+# The README's pictures: one region of a plain page. They're 2x on a Retina display.
+size=($(swift -e 'import CoreGraphics; let b = CGDisplayBounds(CGMainDisplayID()); print(Int(b.width), Int(b.height))'))
+if (( $#size == 2 )); then
+  region=(-R $((size[1] / 2 - 240)),30,480,84)
+  for scene in readme-widget readme-drag; do shoot "$scene" --scene=$scene; done
+  region=(-R 0,30,$size[1],$((size[2] - 30))); shoot readme-alert --scene=readme-alert
+  region=(-R $((size[1] - 324)),0,324,404); shoot readme-menu --scene=readme-menu
+fi
 ls "$out"
