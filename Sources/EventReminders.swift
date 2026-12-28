@@ -19,6 +19,10 @@ import Foundation
     var start: (EventReminder, Date) -> UUID? = { _, _ in nil }
     /// Whether the timer with this id still runs or waits for an answer.
     var isActive: (UUID) -> Bool = { _ in false }
+    /// Whether that timer is due and waits for an answer.
+    var isAlerting: (UUID) -> Bool = { _ in false }
+    /// Cancels a timer this started, if it still runs or waits for an answer.
+    var cancel: (UUID) -> Void = { _ in }
 
     private let url: URL?
     /// The file holds something that couldn't be read. It is copied before the first change replaces it.
@@ -26,6 +30,8 @@ import Foundation
     /// `rows` holds something that could not be written yet.
     private var unsaved = false
     private var saveFailure: String?
+    /// The timer of each reminder's last try, and when that was.
+    private var tries: [UUID: (timer: UUID, at: Date)] = [:]
 
     /// Without a file the reminders are kept in memory only.
     init(url: URL?) {
@@ -52,25 +58,39 @@ import Foundation
         // The event may have come while the row was being edited, so its own record counts.
         // Another event hasn't started anything today.
         row.lastTimer = rows[i].lastTimer
-        row.lastStarted = row.trigger.event == rows[i].trigger.event ? rows[i].lastStarted : nil
+        let sameEvent = row.trigger.event == rows[i].trigger.event
+        row.lastStarted = sameEvent ? rows[i].lastStarted : nil
+        row.cancelledEarly = sameEvent ? rows[i].cancelledEarly : nil
         next[i] = row
         return write(next)
     }
     func delete(_ id: UUID) { write(rows.filter { $0.id != id }) }
 
-    /// Cancels a timer this started, if it still runs.
-    var cancel: (UUID) -> Void = { _ in }
-
-    /// Shows what this reminder does, right away and without counting as a start.
-    func tryNow(_ id: UUID) {}
+    /// Shows what this reminder does, right away and without counting as a start. A timer that an event
+    /// started keeps running beside it. Another try takes the place of the last one, which may sit unanswered
+    /// in the missed list, except that a double click counts once.
+    func tryNow(_ id: UUID, at now: Date = Date()) {
+        guard let row = rows.first(where: { $0.id == id }) else { return }
+        if let last = tries[id], isActive(last.timer) {
+            guard abs(now.timeIntervalSince(last.at)) >= 1 else { return }
+            cancel(last.timer)
+        }
+        tries[id] = start(row, now).map { ($0, now) }
+    }
 
     /// `away`: how long the person had been gone, for the events that end an absence. Nil when that isn't known.
     func handle(_ event: MacEvent, away: TimeInterval? = nil, at now: Date = Date()) {
         var next = rows
-        for (i, row) in rows.enumerated() where row.isOn && row.matches(event) && row.mayStart(at: now) {
+        for (i, row) in rows.enumerated() {
+            // Also for a reminder that was turned off meanwhile. Once it's due, the person decides.
+            if row.isCancelled(by: event), let timer = row.lastTimer, isActive(timer), !isAlerting(timer) {
+                cancel(timer)
+                if !isActive(timer) { next[i].cancelledEarly = true }
+            }
+            guard row.isOn, row.matches(event), row.mayStart(at: now, away: away) else { continue }
             if let timer = row.lastTimer, isActive(timer) { continue }
             guard let timer = start(row, now.addingTimeInterval(Double(row.delay) * 60)) else { continue }
-            next[i].lastStarted = now; next[i].lastTimer = timer
+            next[i].lastStarted = now; next[i].lastTimer = timer; next[i].cancelledEarly = nil
         }
         guard next != rows || unsaved else { return }
         if !write(next) {
