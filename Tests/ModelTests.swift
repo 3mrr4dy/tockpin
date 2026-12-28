@@ -288,5 +288,6 @@ import CoreGraphics
         try t.save(to: temp)
         let read = try Timeline.load(from: temp)
         check(read.rows == t.rows && read.history.last?.reminderID == "sample-id", "persist timers and reminder linkage")
+        try runWidgetTests()
     }
 }

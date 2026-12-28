@@ -1,13 +1,12 @@
 import Foundation
 
 enum DurationInput {
+    /// Accepts any step on the way to "25", "1.5h", "1h 15m", "90s", "14:30" or "2pm".
     static func allowsPartial(_ text: String) -> Bool {
-        if text.isEmpty { return true }
-        let groups = text.split(separator: ":", omittingEmptySubsequences: false)
-        guard groups.count <= 2,
-              groups.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return false }
-        if groups.count == 1 { return groups[0].count <= 3 }
-        return (1...2).contains(groups[0].count) && groups[1].count <= 2
+        guard text.count <= 9, text.filter({ $0 == "." }).count <= 1 else { return false }
+        let s = text.lowercased()
+        return s.wholeMatch(of: /(?:[0-9]{1,3}(?:\.[0-9]{0,2})? ?[hms] ?)*(?:[0-9]{1,3}(?:\.[0-9]{0,2})? ?)?/) != nil
+            || s.wholeMatch(of: /[0-9]{1,2}(?::[0-9]{0,2})? ?(?:[ap]m?)?/) != nil
     }
 }
 

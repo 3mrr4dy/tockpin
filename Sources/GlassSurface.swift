@@ -3,9 +3,16 @@ import SwiftUI
 
 struct Surface: ViewModifier {
     let style: String
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), style == "Liquid Glass" {
-            content.background {
+        if reduceTransparency {
+            content
+                .background(Color(white: scheme == .dark ? 0.14 : 0.93), in: Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.2), lineWidth: 0.65).allowsHitTesting(false) }
+        } else if #available(macOS 26.0, *), style == "Liquid Glass" {
+            content.foregroundStyle(.white).background {
                 ClearDesktopGlass(radius: 17).allowsHitTesting(false)
             }
         } else {

@@ -19,6 +19,7 @@ extension View {
 /// Mouse capture belongs to a view that remains mounted until the release event.
 /// Do not calculate translation from a coordinate space which itself is resizing.
 struct ScrubHandle: NSViewRepresentable {
+    let value: String
     var start: (CGPoint) -> Void
     var move: (CGPoint) -> Void
     var finish: (Bool) -> Void
@@ -38,6 +39,10 @@ struct ScrubHandle: NSViewRepresentable {
         view.move = move
         view.finish = finish
         view.adjust = adjust
+        if view.accessibilityValue() as? String != value {
+            view.setAccessibilityValue(value)
+            NSAccessibility.post(element: view, notification: .valueChanged)
+        }
     }
 
     final class TrackingView: NSView {

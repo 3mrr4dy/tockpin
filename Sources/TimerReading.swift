@@ -47,4 +47,13 @@ struct RingReading: Equatable {
         return secondsRemaining / 60 + (secondsRemaining % 60 == 0 ? 0 : 1)
     }
     var compactLabel: String { compactValue.map { String($0) } ?? "!" }
+    /// Time left in words, for VoiceOver.
+    var spoken: String {
+        guard let minutes = compactValue else { return "due now" }
+        func count(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s")" }
+        if secondsRemaining < 60 { return count(secondsRemaining, "second") + " left" }
+        let hours = minutes / 60
+        let parts = [hours > 0 ? count(hours, "hour") : nil, minutes % 60 > 0 ? count(minutes % 60, "minute") : nil]
+        return parts.compactMap { $0 }.joined(separator: " ") + " left"
+    }
 }

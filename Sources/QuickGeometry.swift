@@ -20,13 +20,21 @@ enum QuickGeometry {
     static let defaultComposer = CGFloat(DurationScrub.minWidth)
     private static let clockEditor: CGFloat = 210
     private static let editorFixedSpace: CGFloat = 13.3 + 4 + 1 + 120 + 20
-    static let maxEditor = editorFixedSpace + 60
+    static let maxEditor = max(editorFixedSpace + 60, clockEditor + 12)
 
     static func editorWidth(for duration: String) -> CGFloat {
-        guard !duration.isEmpty, duration.utf8.allSatisfy({ (48...57).contains($0) }) else { return clockEditor }
+        guard !duration.isEmpty, isMinutes(duration) else { return clockEditor + max(0, timeFieldWidth(for: duration) - 60) }
         let timeWidth: CGFloat = duration.count == 1 ? 40 : duration.count == 2 ? 50 : 60
         return editorFixedSpace + timeWidth
     }
+    /// Plain minutes leave room for the "min" label; "1h 15m" and "2:30 pm" need more.
+    static func timeFieldWidth(for text: String) -> CGFloat {
+        let count = CGFloat(max(1, text.count))
+        if isMinutes(text) { return count * 9 }
+        return text.count > 3 ? max(60, count * 8) : count * 8 + 8
+    }
+    private static func isMinutes(_ text: String) -> Bool { text.utf8.allSatisfy { (48...57).contains($0) } }
+
     static func ringOffset(index: Int, visibleCount: Int, composer: CGFloat?) -> CGFloat {
         entryOffset(index: index, widths: Array(repeating: ring, count: min(5, max(0, visibleCount))), composer: composer)
     }

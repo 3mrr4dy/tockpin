@@ -3,14 +3,18 @@ import SwiftUI
 
 /// The entry pill: a preset that stretches with its grip, or the duration and title fields.
 struct QuickEntry: View {
-    @ObservedObject var s: TimerState
-    var app: Desktop
+    @ObservedObject var updates: WidgetUpdates
+    let s: TimerState
+    let app: Desktop
     var focus: FocusState<Composer.Focus?>.Binding
     let transition: Animation?
     let submit: () -> Void
 
     private var dueTime: String {
         Due.parse(s.draftTime, now: s.now)?.formatted(date: .omitted, time: .shortened) ?? ""
+    }
+    private var durationInWords: String {
+        Int(s.draftTime).map { "\($0) minute\($0 == 1 ? "" : "s")" } ?? s.draftTime
     }
     private var stretchShape: (bend: CGFloat, radius: CGFloat) {
         guard s.scrub != nil, let progress = s.scrubProgress, !s.composerEditing else {
@@ -51,17 +55,19 @@ struct QuickEntry: View {
                         } label: { modeGlyph }
                             .buttonStyle(.plain)
                             .quickEntryCursor(.pointingHand)
-                            .accessibilityLabel("Switch between Reminder and Task")
+                            .accessibilityLabel("Reminder or task")
+                            .accessibilityValue(s.mode.rawValue)
+                            .accessibilityHint("Switches to the other")
                         HStack(spacing: 3) {
                             TextField("1", text: Binding(get: { s.draftTime }, set: { candidate in
                                 if DurationInput.allowsPartial(candidate) { s.draftTime = candidate }
                             }))
                             .textFieldStyle(.plain).focused(focus, equals: .time)
                             .onAppear { if s.composerField == .duration { focus.wrappedValue = .time } }
-                            .frame(width: s.draftTime.count > 3 ? 60 : CGFloat(max(1, s.draftTime.count)) * 9)
+                            .frame(width: QuickGeometry.timeFieldWidth(for: s.draftTime))
                             .onSubmit(submit)
                             .font(.system(size: 13, weight: .medium))
-                            .accessibilityLabel("Minutes or clock time")
+                            .accessibilityLabel("Minutes, a duration or a clock time")
                             if focus.wrappedValue != .time, Int(s.draftTime) != nil {
                                 Button { app.focusComposerText(duration: true) } label: { minuteCaption }
                                     .buttonStyle(.plain)
@@ -83,7 +89,8 @@ struct QuickEntry: View {
                         }.frame(minHeight: 30).contentShape(Rectangle()).fixedSize()
                     }.buttonStyle(.plain)
                         .quickEntryCursor(.pointingHand)
-                        .accessibilityLabel("Edit reminder title")
+                        .accessibilityLabel(durationInWords)
+                        .accessibilityHint("Opens the title and duration fields")
                 }
             }
             .padding(.horizontal, 10).frame(height: 30)
@@ -91,15 +98,17 @@ struct QuickEntry: View {
             .overlay(alignment: .top) {
                 if focus.wrappedValue == .time, !dueTime.isEmpty {
                     Text(dueTime).font(.system(size: 10, weight: .semibold)).fixedSize()
+                        .foregroundStyle(Color.primary)
                         .padding(.horizontal, 5).padding(.vertical, 3)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
                         .offset(y: -22).allowsHitTesting(false)
                 }
             }
             if s.composerEditing {
-                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: $s.draftTitle)
+                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { s.draftTitle = $0 }))
                     .font(.system(size: 13, weight: .medium)).textFieldStyle(.plain)
                     .focused(focus, equals: .label)
+                    .accessibilityLabel("Title")
                     .onAppear { if s.composerField == .title { focus.wrappedValue = .label } }
                     .onSubmit(submit)
                     .onKeyPress(.upArrow) { s.mode = .reminder; return .handled }
@@ -126,7 +135,7 @@ struct QuickEntry: View {
                         }
                         Spacer(minLength: 0)
                     }.frame(maxWidth: .infinity, minHeight: 32).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Edit reminder title")
+                }.buttonStyle(.plain).accessibilityLabel("Edit title")
                     .transition(contentTransition)
                 EntryGripMark()
                     .stroke(style: StrokeStyle(lineWidth: 1.55, lineCap: .round))
@@ -135,7 +144,7 @@ struct QuickEntry: View {
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
                 .overlay {
-                    ScrubHandle(start: { point in
+                    ScrubHandle(value: durationInWords, start: { point in
                         app.freezeScrubAnchor()
                         s.scrub = DurationScrub(startX: point.x, startY: point.y, startMinutes: Int(s.draftTime) ?? 1)
                     }, move: { point in

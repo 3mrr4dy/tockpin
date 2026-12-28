@@ -62,7 +62,10 @@ enum ComposerField: Equatable { case title, duration }
         if composerEditing { return QuickGeometry.editorWidth(for: draftTime) }
         return QuickGeometry.composerWidth(progress: scrubProgress ?? Double(draftMinutes), editing: false)
     }
-    var activeWidgetRings: [Entry] { Array(timeline.active.filter { !$0.alerted || $0.kind == .task }.prefix(5)) }
+    private var widgetEntries: [Entry] { timeline.active.filter { !$0.alerted || $0.kind == .task } }
+    var activeWidgetRings: [Entry] { Array(widgetEntries.prefix(5)) }
+    /// Timers beyond the five rings, shown as "+N" at the end of the tray.
+    var widgetOverflow: Int { max(0, widgetEntries.count - 5) }
     var widgetRings: [Entry] { activeWidgetRings }
     private var expandedTask: UUID? {
         guard focusMode && fullTaskText else { return nil }
@@ -87,6 +90,7 @@ enum ComposerField: Equatable { case title, duration }
     }
     var entryWidths: [CGFloat] {
         widgetRings.map { showsTaskCard($0) ? taskCardWidth($0) : QuickGeometry.ring }
+            + (widgetOverflow > 0 ? [QuickGeometry.ring] : [])
     }
     var showsEntryControl: Bool { composerOpen || widgetRings.isEmpty || showingSavedPreview }
     var widgetWidth: CGFloat {
