@@ -11,16 +11,20 @@ export const setupScript = `(() => {
   if (opening) {
     const parts = location.hash.slice(1).split(".");
     history.replaceState(null, "", location.pathname + location.search);
-    (async () => {
+    const go = async () => {
       if (parts.length !== 2) throw new Error();
       const response = await fetch("/pair/browser", {method:"POST", headers:{"content-type":"application/json"},
         body:JSON.stringify({id:parts[0],claim:parts[1]})});
       if (!response.ok) throw new Error();
       location.replace(opening.dataset.to);
-    })().catch(() => {
+    };
+    const start = () => go().catch(() => {
       opening.textContent = "Start again from Tockpin";
       message.textContent = "This connection request is no longer available. Click Connect again in Tockpin on your Mac.";
     });
+    const ask = opening.dataset.ask ? byId("pair-go") : null;
+    if (ask) ask.addEventListener("click", () => { ask.hidden = true; start(); });
+    else start();
   }
   const approval = byId("approval");
   if (!approval) return;

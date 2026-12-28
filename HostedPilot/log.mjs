@@ -2,4 +2,4 @@
 // invocation logs are off for the same reason.
 export const log = (event,fields={}) => console.log(JSON.stringify({event,...fields}));
 export const problem = (event,error) => console.error(JSON.stringify({event,
-  error:String(error?.message ?? error).replace(/[a-f0-9]{32,}/g,"…").slice(0,200)}));
+  error:String(error?.message ?? error).replace(/[A-Za-z0-9_-]{16,}/g,"…").slice(0,200)}));

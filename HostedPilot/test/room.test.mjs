@@ -47,7 +47,7 @@ async function start(r) {
 }
 async function link(r) {
   const {keys,claim,poll} = await start(r), handle = "consent-handle", handleHash = await hash(handle);
-  assert.equal(await r.object.oauthPut("transaction:x","sealed",Date.now()+10*MINUTE),true);
+  assert.equal(await put(r,"transaction:x",Date.now()+10*MINUTE),true);
   assert.equal((await r.post("/attach",{id:random(),claim,handle,handleHash,requestHash:random(),oauthClientID:"c",client:"Claude",scopes:["timers:read"],audience:"a"})).status,200);
   const {consent} = await (await r.post("/poll",{poll})).json();
   const proof = Buffer.from(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},keys.privateKey,signedApproval(consent))).toString("hex");
@@ -56,7 +56,8 @@ async function link(r) {
   await r.object.oauthDelete("transaction:x");
   return {token};
 }
-const grant = (r,life) => r.object.oauthPut("grant:u:g","{}",Date.now()+life);
+const put = (r,key,expiresAt) => r.object.oauthPut([{key,value:"{}",expiresAt}]);
+const grant = (r,life) => put(r,"grant:u:g",Date.now()+life);
 const empty = r => r.storage.data.size === 0 && r.storage.alarm === null;
 const clock = t => { mock.timers.enable({apis:["Date"],now:1_800_000_000_000}); t.after(()=>mock.timers.reset()); };
 
@@ -106,9 +107,9 @@ test("records are refused without an open connection or an end date, and old tok
   assert.equal(await grant(r,DAY),false,"no grant before the Mac approves");
   const linked = room();
   await link(linked);
-  assert.equal(await linked.object.oauthPut("grant:u:g","{}",undefined),false);
+  assert.equal(await put(linked,"grant:u:g",undefined),false);
   await grant(linked,90*DAY);
-  for (let i = 0; i < 40; i++) await linked.object.oauthPut("token:u:g:"+i,"{}",Date.now()+60*MINUTE+i);
+  for (let i = 0; i < 40; i++) await put(linked,"token:u:g:"+i,Date.now()+60*MINUTE+i);
   const names = (await linked.object.oauthList("")).map(k=>k.name);
   assert.equal(names.length,13);
   assert.ok(names.includes("grant:u:g") && names.includes("token:u:g:39"));
@@ -124,13 +125,13 @@ test("rows written stay within what the capacity figures in the README assume", 
   const r = room();
   await link(r);
   await grant(r,10*MINUTE); await grant(r,90*DAY);
-  await r.object.oauthPut("token:u:g:1","{}",Date.now()+60*MINUTE);
+  await put(r,"token:u:g:1",Date.now()+60*MINUTE);
   await r.object.oauthGet("token:u:g:1",true);
   await r.pass(12*MINUTE);
   assert.ok(r.storage.rows <= 16,"new connection: "+r.storage.rows);
   const before = r.storage.rows;
-  await grant(r,90*DAY); await r.object.oauthPut("token:u:g:2","{}",Date.now()+60*MINUTE);
-  assert.equal(r.storage.rows-before,2,"refresh");
+  await r.object.oauthPut([{key:"grant:u:g",value:"{}",expiresAt:Date.now()+90*DAY},{key:"token:u:g:2",value:"{}",expiresAt:Date.now()+60*MINUTE}]);
+  assert.equal(r.storage.rows-before,1,"refresh");
   await r.object.oauthGet("token:u:g:2",true);
-  assert.equal(r.storage.rows-before,2,"a tool call writes nothing");
+  assert.equal(r.storage.rows-before,1,"a tool call writes nothing");
 });

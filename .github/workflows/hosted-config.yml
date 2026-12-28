@@ -1,0 +1,28 @@
+name: Check hosted service configuration
+
+# Builds the hosted Worker and lets Wrangler validate its configuration. Never deploys.
+on:
+  push:
+    branches: ["feat/**", "fix/**"]
+    paths: ["HostedPilot/**", "RemoteMCP/**", ".github/workflows/hosted-config.yml"]
+  pull_request:
+    paths: ["HostedPilot/**", "RemoteMCP/**", ".github/workflows/hosted-config.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install
+        working-directory: RemoteMCP
+        run: npm ci
+      - name: Build
+        run: node HostedPilot/build-worker.mjs
+      - name: Validate without deploying
+        run: npx --yes wrangler@4 deploy --dry-run -c HostedPilot/wrangler.jsonc

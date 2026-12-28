@@ -72,3 +72,14 @@ test("title limit counts Unicode scalars like the Mac app", () => {
   for (const title of ["", "   ", "a\nb", "x".repeat(MAX_TITLE_SCALARS + 1), 7]) assert.equal(validTitle(title), false);
   assert.throws(() => createCommand("create_reminder", { title: "x".repeat(MAX_TITLE_SCALARS + 1), minutes: 1 }), TypeError);
 });
+
+test("an answer that comes too late is recognised, an unknown one is not", async () => {
+  const relay = new DeviceRelay(), sent = [];
+  const mac = { send: text => sent.push(JSON.parse(text)) };
+  const command = createCommand("get_mac_status", {});
+  assert.deepEqual(await relay.send(mac, command, { timeout: run => { queueMicrotask(run); return 1; }, cancel: () => {} }), { status: "unconfirmed" });
+  assert.equal(relay.receive(mac, { version: 1, id: command.id, status: "online" }), false);
+  assert.equal(relay.answersOld(command.id), true);
+  assert.equal(relay.answersOld(command.id, Date.now() + 180_000), false);
+  assert.equal(relay.answersOld(crypto.randomUUID()), false);
+});

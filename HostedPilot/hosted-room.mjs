@@ -54,7 +54,8 @@ export class HostedEnrollment extends DeviceRoom {
       return accepted ? body({ok:true}) : unavailable();
     }
     const row = await st.get("enrollment");
-    if (!row) return unavailable();
+    // Leaving a connection that already ended has succeeded.
+    if (!row) return path === "/revoke" && validSecret(input.token) ? body({ok:true}) : unavailable();
     if (path === "/resume") {
       if (row.expiry <= Date.now() || !validSecret(input.claim) || row.claimHash !== await hash(input.claim)) return unavailable();
       if (row.phase === "start") return new Response(null,{status:404});
@@ -138,14 +139,14 @@ export class HostedEnrollment extends DeviceRoom {
     }
   }
 
-  async oauthPut(key,value,expiresAt,metadata) {
+  async oauthPut(entries) {
     const row = await this.ctx.storage.get("enrollment");
     // A consent belongs to an open request, a grant or token to an approved one.
-    const open = key.startsWith("transaction:") ? row?.expiry > Date.now() : row?.phase === "linked";
+    const open = key => key.startsWith("transaction:") ? row?.expiry > Date.now() : row?.phase === "linked";
     // Everything stored here has an end. A record without one is refused.
-    if (!open || !(expiresAt > Date.now())) return false;
+    if (!entries.every(({key,expiresAt})=>open(key) && expiresAt > Date.now())) return false;
     const records = await this.#records();
-    records[key] = {value,metadata,expiresAt};
+    for (const {key,...record} of entries) records[key] = record;
     const tokens = Object.keys(records).filter(k=>!k.startsWith("grant:")).sort((a,b)=>records[a].expiresAt - records[b].expiresAt);
     for (const old of tokens.slice(0,Math.max(0,tokens.length - MAX_RECORDS))) delete records[old];
     await this.ctx.storage.put(RECORDS,records);

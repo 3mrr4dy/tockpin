@@ -65,6 +65,7 @@ export class DeviceRoom extends DurableObject {
       const [client, server] = Object.values(new WebSocketPair());
       this.closeDevice("Device reconnected");
       this.ctx.acceptWebSocket(server, [DEVICE]);
+      this.#strays = 0;
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -96,7 +97,10 @@ export class DeviceRoom extends DurableObject {
 
   webSocketMessage(socket, message) {
     if (typeof message === "string" && message.length <= 24 * 1024) {
-      try { if (this.relay.receive(socket, JSON.parse(message))) return; } catch {}
+      try {
+        const answer = JSON.parse(message);
+        if (this.relay.receive(socket, answer) || this.relay.answersOld(answer?.id)) return;
+      } catch {}
     }
     const now = Date.now();
     if (now > this.#strayUntil) { this.#strays = 0; this.#strayUntil = now + STRAY_WINDOW_MS; }

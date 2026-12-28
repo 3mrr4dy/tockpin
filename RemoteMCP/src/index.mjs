@@ -63,26 +63,33 @@ const acknowledged = {
   not_sent: "Nothing was sent: the person's Mac is not connected. Ask them to wake the Mac, open Tockpin and check that it is online, then try again.",
   busy: "Nothing was sent: the Mac is still working on earlier requests. Wait a few seconds, then try once more.",
   rate_limited: "Nothing was sent: too many requests in the last minute. Wait a minute, then try once more.",
-  unconfirmed: "The request was sent, but the Mac did not answer in time. It may be asleep or offline, and the change may or may not have happened. Check list_active_timers before retrying.",
+  removed: "Nothing was sent: this connection was removed. Ask the person to connect again from Tockpin on their Mac.",
+  unconfirmed: "The Mac did not answer in time. It may be asleep or offline, and the change may or may not have happened. Check list_active_timers before retrying.",
 };
+const unanswered = "The Mac did not answer in time. It may be asleep or offline. Nothing was changed, so it is safe to try once more.";
+const clock = " If this keeps happening, the date and time on the Mac may be wrong.";
+const READS = ["list_active_timers", "get_mac_status"];
 const refused = {
-  create_reminder: "The Mac did not save the reminder. Ask the person to check Tockpin on their Mac.",
-  cancel_reminder: "The Mac did not cancel anything. The reminder may have already ended: check list_active_timers.",
+  create_reminder: "The Mac did not save the reminder. Ask the person to check Tockpin on their Mac." + clock,
+  cancel_reminder: "The Mac did not cancel anything. The reminder may have already ended: check list_active_timers." + clock,
 };
 async function askDevice(deviceRoom, tool, args) {
+  const unconfirmed = READS.includes(tool) ? unanswered : acknowledged.unconfirmed;
   try {
     const response = await deviceRoom.fetch(subrequest("/command", {tool, arguments: args}));
     if (response.status === 400) return toText("Nothing was sent: the request was invalid. " + (tool === "create_reminder" ? TITLE_RULE + " and 1–999 minutes." : "Check the arguments."), true);
-    if (!response.ok) return toText("Tockpin's connection service could not confirm this request. Check list_active_timers before retrying.", true);
+    if (response.status === 403) return toText(acknowledged.removed, true);
+    if (!response.ok) return toText(unconfirmed, true);
     const result = await response.json();
     if (result.status === "saved") return toText(JSON.stringify(result));
     if (["listed", "online", "cancelled"].includes(result.status)) return toText(JSON.stringify(result));
-    if (tool === "get_mac_status") return toText(JSON.stringify({
-      status: result.status === "not_sent" ? "offline" : "unknown",
-    }));
-    if (result.status === "rejected") return toText(refused[tool] ?? "The Mac could not answer this request. Ask the person to check Tockpin on their Mac.", true);
-    return toText(acknowledged[result.status] ?? "The result could not be confirmed.", true);
-  } catch { return toText(acknowledged.unconfirmed, true); }
+    if (tool === "get_mac_status") {
+      if (result.status === "not_sent") return toText(JSON.stringify({ status: "offline" }));
+      return toText(JSON.stringify({ status: "unknown", reason: result.status === "unconfirmed" ? unanswered : acknowledged[result.status] ?? "The Mac answered, but refused the request." + clock }));
+    }
+    if (result.status === "rejected") return toText(refused[tool] ?? "The Mac refused the request. Ask the person to check Tockpin on their Mac." + clock, true);
+    return toText(result.status === "unconfirmed" ? unconfirmed : acknowledged[result.status] ?? unconfirmed, true);
+  } catch { return toText(unconfirmed, true); }
 }
 
 export function mcpHandler(request, env, ctx, deviceRoom = room(env)) {

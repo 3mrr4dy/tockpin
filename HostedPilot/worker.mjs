@@ -1,11 +1,11 @@
-import {OAuthProvider} from "@cloudflare/workers-oauth-provider";
+import {AuthorizationError,OAuthProvider} from "@cloudflare/workers-oauth-provider";
 import {mcpHandler} from "../RemoteMCP/src/index.mjs";
 import {digest,equalDigest,randomSecret,validSecret} from "../RemoteMCP/src/pairing.mjs";
 import {hash} from "./pairing.mjs";
 import {setupStyle,setupScript} from "./setup-ui.mjs";
 import {brandIcon} from "./setup-brand.mjs";
 import {MAX_CLIENT_ID,accepts,assistantFor,register} from "./assistants.mjs";
-import {OAuthStore} from "./oauth-store.mjs";
+import {ConnectionEnded,OAuthStore} from "./oauth-store.mjs";
 import {log,problem} from "./log.mjs";
 import {network} from "./network.mjs";
 export {HostedEnrollment} from "./hosted-room.mjs";
@@ -39,8 +39,9 @@ const allowed = async (limiter,key) => !limiter || (await limiter.limit({key})).
 const GRANT_LIFE = 90 * 86_400;
 const bearer = req => req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
 const cookieValue = req => req.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-tockpin-pilot=([a-f0-9]{64})\.([a-f0-9]{64})(?:;|$)/);
-async function input(req,limit=2048) {
-  if (!req.headers.get("content-type")?.startsWith("application/json") || !req.body) return null;
+// Null when the body is larger than anything the service expects.
+async function text(req,limit) {
+  if (!req.body) return "";
   const reader = req.body.getReader();
   let data = "", bytes = 0;
   const decoder = new TextDecoder();
@@ -51,7 +52,11 @@ async function input(req,limit=2048) {
     if (bytes > limit) { await reader.cancel(); return null; }
     data += decoder.decode(value,{stream:true});
   }
-  try { return JSON.parse(data+decoder.decode()); } catch { return null; }
+  return data+decoder.decode();
+}
+async function input(req,limit=2048) {
+  if (!req.headers.get("content-type")?.startsWith("application/json")) return null;
+  try { return JSON.parse(await text(req,limit)); } catch { return null; }
 }
 const asset = (content,type) => new Response(content,{headers:{...http,"Cache-Control":"public, max-age=3600","Content-Type":type}});
 const approvalForm = (handle,client,assistant="your assistant") => '<form id="approval" method="post" action="/authorize" data-assistant="'+esc(assistant)+'">'+
@@ -94,6 +99,11 @@ const defaultHandler = {
       const settings = assistant === "Claude" ? "https://claude.ai/customize/connectors?"+new URLSearchParams({
         modal:"add-custom-connector",connectorName:"Tockpin",connectorUrl:origin+"/mcp"}) : "https://chatgpt.com/plugins";
       if (!accepts(env,assistant)) return page("<h1>Not available</h1><p>This service doesn’t accept "+assistant+" yet.</p>",{status:404});
+      // Tockpin opens this page itself, which browsers report as "none". If a link on another site
+      // led here, this may be somebody else's Mac, so the person has to say so first.
+      const outside = ["cross-site","same-site"].includes(req.headers.get("Sec-Fetch-Site"));
+      if (outside) return page('<h1 id="opening" data-to="'+esc(settings)+'" data-ask="yes">Connect '+esc(assistant)+' to your Mac?</h1>'+
+        '<p id="pair-message">Continue only if you just clicked Connect in Tockpin on your own Mac.</p><button id="pair-go" type="button">Continue</button><script src="/setup.js"></script>',{script:true});
       return page('<h1 id="opening" data-to="'+esc(settings)+'">Opening '+esc(assistant)+'…</h1>'+
         '<p id="pair-message">'+(assistant === "Claude" ? "Add Tockpin there" : "Paste the Tockpin link there")+', then approve on your Mac.</p>'+
         '<noscript><a class="primary" href="'+esc(settings)+'">Open '+esc(assistant)+'</a></noscript><script src="/setup.js"></script>',{script:true});
@@ -137,12 +147,20 @@ const defaultHandler = {
     const api = env.OAUTH_PROVIDER;
     try {
       if (method === "GET") {
-        const pending = await api.parseAuthRequest(req);
+        let pending;
+        try { pending = await api.parseAuthRequest(req); }
+        catch (error) {
+          if (!(error instanceof AuthorizationError)) throw error;
+          log("authorize_refused");
+          return unsupported();
+        }
         if (pending.responseType !== "code" || pending.codeChallengeMethod !== "S256" ||
             !pending.codeChallenge || !pending.state || pending.resource !== origin+"/mcp" ||
             !assistantFor(env,pending.redirectUri)) return unsupported();
         const assistant = assistantFor(env,pending.redirectUri);
-        const scopes = SCOPES.filter(s=>pending.scope.includes(s));
+        // A request that names no permission asks for the usual ones. The Mac shows them before anything is approved.
+        const named = pending.scope.some(s=>s !== "offline_access");
+        const scopes = SCOPES.filter(s=>!named || pending.scope.includes(s));
         if (scopes.length === 0) return unsupported();
         const requestHash = await hash(url.search);
         const stub = room(env,id);
@@ -162,18 +180,9 @@ const defaultHandler = {
       }
       if (method === "POST" && req.headers.get("origin") === origin &&
           req.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) {
-        if (!req.body) return fail(400);
-        const reader = req.body.getReader();
-        let chunks = "", bytes = 0;
-        const decoder = new TextDecoder();
-        while (true) {
-          const {done,value} = await reader.read();
-          if (done) break;
-          bytes += value.byteLength;
-          if (bytes > 2048) { await reader.cancel(); return fail(413); }
-          chunks += decoder.decode(value,{stream:true});
-        }
-        const form = new URLSearchParams(chunks+decoder.decode());
+        const sent = await text(req,2048);
+        if (sent === null) return fail(413);
+        const form = new URLSearchParams(sent);
         const handle = form.get("handle"), client = form.get("client");
         if (!handle || !client) return fail(400);
         const result = await post(room(env,id),"/finish",{handleHash:await hash(handle),oauthClientID:client});
@@ -198,6 +207,7 @@ const defaultHandler = {
       return fail(405);
     } catch (error) {
       problem("authorize_failed",error);
+      if (!(error instanceof AuthorizationError || error instanceof ConnectionEnded)) return page("<h1>Tockpin is busy</h1><p>The connection service can’t be reached right now. Wait a few minutes, then start again from Tockpin on your Mac.</p>",{status:503,headers:{"Retry-After":"60"}});
       return page("<h1>Connection expired</h1><p>Start again from Tockpin.</p>",{status:400});
     }
   }
@@ -227,9 +237,30 @@ const apiHandler = {
       if (!(await allowed(env.CALL_LIMITER,id))) { log("call_limited"); return Response.json({status:"rate_limited"}); }
       return room(env,id).fetch(command);
     }};
-    return mcpHandler(request,env,context,mac);
+    // An assistant may hold a token for fewer permissions than the Mac allowed.
+    const scopes = context.props.scopes.filter(s=>context.auth?.scope?.includes(s) ?? true);
+    // Access is by bearer token, which no web page can attach by itself, so Origin decides nothing here.
+    const headers = new Headers(request.headers);
+    headers.delete("Origin");
+    return mcpHandler(new Request(request,{headers}),env,{props:{...context.props,scopes},auth:context.auth,waitUntil:p=>context.waitUntil(p)},mac);
   }
 };
+
+const oauthError = (status,error,error_description,headers) => Response.json({error,error_description},
+  {status,headers:{...http,"Access-Control-Allow-Origin":"*",...headers}});
+
+// Token requests are small forms. Read them here, with a limit on their size and on how often one
+// connection may ask, and give the library a fresh copy.
+async function tokenRequest(req,env) {
+  const sent = await text(req,16_384);
+  if (sent === null) return {answer:oauthError(413,"invalid_request","Request is too large")};
+  const fields = new URLSearchParams(sent), id = (fields.get("refresh_token") ?? "").split(":")[0];
+  if (validSecret(id) && !(await allowed(env.CALL_LIMITER,"refresh:"+id))) {
+    log("refresh_limited");
+    return {answer:oauthError(429,"temporarily_unavailable","Too many requests. Try again in a minute.",{"Retry-After":"60"})};
+  }
+  return {request:new Request(req.url,{method:"POST",headers:req.headers,body:sent})};
+}
 
 async function serve(req,env,ctx,url) {
   const origin = url.origin;
@@ -237,20 +268,28 @@ async function serve(req,env,ctx,url) {
     const answer = await registration(req,env);
     if (answer) return answer;
   }
-  const bindings = {...env,OAUTH_KV:new OAuthStore(env,room,{browser:cookieValue(req)?.[1],request:url.pathname === "/mcp"})};
+  const exchange = url.pathname === "/oauth/token" && req.method === "POST";
+  if (exchange) {
+    const {answer,request} = await tokenRequest(req,env);
+    if (answer) return answer;
+    req = request;
+  }
+  const store = new OAuthStore(env,room,{browser:cookieValue(req)?.[1],request:url.pathname === "/mcp",exchange});
+  const bindings = {...env,OAUTH_KV:store};
   const response = await new OAuthProvider({
     authorizeEndpoint:"/authorize",tokenEndpoint:"/oauth/token",clientRegistrationEndpoint:"/oauth/register",
     scopesSupported:[...SCOPES,"offline_access"],apiRoute:"/mcp",
     // A connection stays while the assistant keeps using it and ends after 90 unused days.
     refreshTokenTTL:GRANT_LIFE,refreshTokenIdleTTL:GRANT_LIFE,
-    resourceMetadata:{resource:origin+"/mcp",authorization_servers:[origin],resource_name:"Tockpin"},
+    resourceMetadata:{resource:origin+"/mcp",authorization_servers:[origin],resource_name:"Tockpin",scopes_supported:SCOPES},
     onError({status,internal}) {
       // Expired tokens are part of normal use: the assistant refreshes and carries on.
       if (internal?.reason !== "token_expired" && internal?.reason !== "token_not_found") log("oauth_error",{status,category:internal?.category,reason:internal?.reason});
     },
     defaultHandler,apiHandler
   }).fetch(req,bindings,ctx);
-  if (url.pathname !== "/.well-known/oauth-authorization-server" || !response.ok) return response;
+  await store.flush();
+  if (req.method !== "GET" || url.pathname !== "/.well-known/oauth-authorization-server" || !response.ok) return response;
   // Every client is public, so don't offer secrets that registration never hands out.
   return Response.json({...await response.json(),token_endpoint_auth_methods_supported:["none"]},{headers:response.headers});
 }
@@ -260,6 +299,10 @@ export default {
     const url = new URL(req.url), origin = url.origin;
     if (!env.PILOT_ORIGIN || origin !== env.PILOT_ORIGIN || !origin.startsWith("https://")) return fail(404);
     try { return await serve(req,env,ctx,url); }
-    catch (error) { problem("unavailable",error); return unavailable(); }
+    catch (error) {
+      // The person disconnected in the same moment. Asking again is what tells the assistant.
+      problem(error instanceof ConnectionEnded ? "ended_during_request" : "unavailable",error);
+      return unavailable();
+    }
   }
 };

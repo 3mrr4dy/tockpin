@@ -173,7 +173,7 @@ test("public hosted Worker: starts without an invite and names Claude in the Mac
     const code_challenge=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(random()))).toString("base64url");
     const query = redirect => "?"+new URLSearchParams({client_id,redirect_uri:redirect,response_type:"code",scope:"timers:create timers:read",
       resource:origin+"/mcp",code_challenge,code_challenge_method:"S256",state:"claude-state"});
-    assert.equal((await fetch("/authorize"+query(unknown),{headers:{Cookie:browserCookie}})).status,400,
+    assert.equal((await fetch("/authorize"+query(unknown),{headers:{Cookie:browserCookie}})).status,403,
       "a callback outside the known assistants is refused even if configured");
     const page = await fetch("/authorize"+query(claude),{headers:{Cookie:browserCookie}});
     const html = await page.text();

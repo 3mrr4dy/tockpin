@@ -32,3 +32,18 @@ test("approval browser waits for Mac and submits the existing OAuth form once", 
   assert.equal(hint.textContent,"Returning to ChatGPT…");
   assert.deepEqual(requests[0],["/authorize/status",{handle:"fixed-consent",client:"fixed-client"}]);
 });
+
+test("a link from another site connects this browser only after Continue is pressed", async()=>{
+  const listeners = {}, sent = [], button = {addEventListener(type,fn){ listeners[type] = fn; }};
+  const opening = {dataset:{ask:"yes",to:"https://claude.ai/x"}}, location = {hash:"#id.claim",pathname:"/pair",search:"",replace(to){ this.to = to; }};
+  vm.runInNewContext(setupScript,{location,history:{replaceState(){}},
+    document:{getElementById:id=>({opening,"pair-message":{},"pair-go":button})[id]},
+    fetch:async (path,opts)=>{ sent.push([path,JSON.parse(opts.body)]); return {ok:true}; }});
+  await new Promise(setImmediate);
+  assert.equal(sent.length,0);
+  listeners.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(sent,[["/pair/browser",{id:"id",claim:"claim"}]]);
+  assert.equal(location.to,"https://claude.ai/x");
+  assert.equal(button.hidden,true);
+});

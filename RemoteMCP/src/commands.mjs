@@ -1,6 +1,7 @@
 export const MAX_DELIVERY_MS = 5000;
 export const MAX_TITLE_SCALARS = 160;
 export const MAX_DEVICE_OUTSTANDING = 8;
+const REMEMBER_MS = 120_000;
 export const TITLE_RULE = `Provide a one-line reminder title (1–${MAX_TITLE_SCALARS} characters)`;
 // Count Unicode scalars, as the Mac app does, so emoji and Arabic count once per character.
 export function validTitle(value) {
@@ -30,6 +31,10 @@ export function createCommand(name, input, now = Date.now(), id = crypto.randomU
 // Only the socket that received an instruction can confirm it. No offline backlog.
 export class DeviceRelay {
   #inflight = new Map();
+  #sent = new Map();
+
+  /** An answer to a command that was sent but no longer waits, such as one from a slow Mac. */
+  answersOld(id, now = Date.now()) { return (this.#sent.get(id) ?? 0) > now; }
 
   async send(socket, command, { now = Date.now, timeout = setTimeout, cancel = clearTimeout } = {}) {
     if (!socket || command.expiresAtMs <= now()) return { status: "not_sent" };
@@ -44,6 +49,8 @@ export class DeviceRelay {
       };
       const alarm = timeout(() => finish({ status: "unconfirmed" }), command.expiresAtMs - now());
       this.#inflight.set(command.id, { socket, command, finish });
+      for (const [id, until] of this.#sent) if (until <= now()) this.#sent.delete(id);
+      this.#sent.set(command.id, now() + REMEMBER_MS);
       try { socket.send(JSON.stringify(command)); }
       catch { finish({ status: "not_sent" }); }
     });
