@@ -174,7 +174,7 @@ struct EventSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in s.checkLaunchAtLogin() }
     }
 
-    private static func short(_ title: String) -> String { title.count > 60 ? title.prefix(59) + "…" : title }
+    private static func short(_ title: String) -> String { title.count > 60 ? title.prefix(59).trimmingCharacters(in: .whitespaces) + "…" : title }
 
     private func reminder(_ row: EventReminder) -> some View {
         let detail = [row.triggerText, row.timingText, row.frequencyText].joined(separator: "  ·  ")
