@@ -73,6 +73,14 @@ struct Timeline {
         history.insert(row, at: history.firstIndex { Self.newerFirst(row, $0) } ?? history.endIndex)
         unsavedHistory.append(row)
     }
+    /// Starts an ended reminder again. An Apple reminder linked to it moves along.
+    mutating func remindAgain(_ row: Entry, seconds: Double, now: Date = Date()) -> Entry {
+        let link = entry(row.id)?.reminderID
+        if link != nil { setSyncID(row.id, nil) }
+        let again = Entry(title: row.title, kind: row.kind, createdAt: now, dueAt: now.addingTimeInterval(seconds), reminderID: link)
+        add(again)
+        return again
+    }
     mutating func removeHistory(_ id: UUID? = nil) {
         if let id {
             guard let i = history.firstIndex(where: { $0.id == id }) else { return }

@@ -91,33 +91,21 @@ Both can play a sound, and both let you snooze a reminder. Click the eye beside 
 
 Tockpin has to be running to alert you. Turn on **Launch at login** in **Settings → General** so it's always there. A timer that ran out while your Mac was asleep, or while Tockpin was closed, alerts you as soon as it's back.
 
+If a full-screen alert closes while you're away, the menu bar icon gets a small dot. Click the icon to see what you missed, and snooze it or mark it done.
+
 To get reminders on your iPhone, iPad or Apple Watch as well, turn on **Sync with Apple Reminders** in **Settings → General**.
-
-## Connect ChatGPT or Claude
-
-This is optional. Once connected, you can ask ChatGPT or Claude to start a reminder, list your running timers or cancel one.
-
-1. Open **Settings → Assistants** and click **Connect ChatGPT** or **Connect Claude**. Tockpin copies a link and opens your browser.
-2. In the assistant, add a custom connector and paste the link.
-3. Approve the request that appears on your Mac.
-
-You don't need a Tockpin account, but your ChatGPT or Claude account has to allow custom connectors. Requests only arrive while Tockpin is running. **Disconnect** is in the same place.
 
 ## Privacy
 
-Your timers and history stay on your Mac. There is no account, no analytics and no advertising. Tockpin uses the internet for two things:
-
-- **The update check.** Once a day Tockpin asks GitHub for the latest version. The request carries nothing about you or your timers, though GitHub sees your IP address, as any website does. When there's a new version, the right-click menu and **Settings → About** link to its page. Tockpin never downloads or installs anything by itself. To stop asking, turn off **Check for updates every day** in **Settings → About**.
-- **A connected assistant.** Only if you connect one, Tockpin keeps a link open to its [connection service](HostedPilot/README.md). What you ask for passes through it, including the titles of reminders you start or list that way. The service doesn't store them, and your history isn't sent.
+Your timers and history stay on your Mac. There is no account, no analytics and no advertising. Tockpin uses the internet for one thing, the update check. Once a day Tockpin asks GitHub for the latest version. The request carries nothing about you or your timers, though GitHub sees your IP address, as any website does. When there's a new version, the right-click menu and **Settings → About** link to its page. Tockpin never downloads or installs anything by itself. To stop asking, turn off **Check for updates every day** in **Settings → About**.
 
 If you turn on **Sync with Apple Reminders**, your timers go into a Tockpin list in Reminders. Apple may then sync that list through your iCloud account.
 
 ## Uninstall
 
-1. If you connected an assistant, open **Settings → Assistants** and click **Disconnect**. This also removes its key from your Keychain. Then remove Tockpin in ChatGPT or Claude.
-2. Turn off **Launch at login** in **Settings → General** if it's on.
-3. Right-click the menu bar icon and choose **Quit Tockpin**.
-4. Move **Tockpin** from Applications to the Trash.
+1. Turn off **Launch at login** in **Settings → General** if it's on.
+2. Right-click the menu bar icon and choose **Quit Tockpin**.
+3. Move **Tockpin** from Applications to the Trash.
 
 That leaves your timers and settings in place in case you come back. To remove them too, choose **Go → Go to Folder…** in the Finder and delete these. The last one isn't on every Mac.
 
@@ -142,8 +130,6 @@ open build/Tockpin.app
 
 `--fast` builds for your Mac only. Without it, `./build.sh` makes the universal app that releases use. `./test.sh` runs the model tests, and `Tools/MakeDMG.sh build/Tockpin.dmg` packages the app. [Releasing](docs/RELEASING.md) covers versions, signing and notarization.
 
-To use your own connection service instead of Tockpin's, follow the [self-hosted guide](RemoteMCP/README.md).
-
 ### Project layout
 
 | Path | What's there |
@@ -152,8 +138,7 @@ To use your own connection service instead of Tockpin's, follow the [self-hosted
 | `Resources/` | App artwork and the bundled icon set |
 | `Tests/` | Model tests and development checks |
 | `Tools/` | Icon, sound, screenshot and disk image scripts |
-| `docs/` | How to make a release |
-| `HostedPilot/` | The connection service behind **Connect ChatGPT** and **Connect Claude** |
-| `RemoteMCP/` | The same service for your own Cloudflare account |
+| `docs/` | How to make a release, and notes on parts not offered yet |
+| `HostedPilot/`, `RemoteMCP/` | A connection service [this version doesn't use](docs/ASSISTANTS.md) |
 
 The bundled [Hugeicons](https://hugeicons.com/) artwork keeps its [own license](Resources/Hugeicons/LICENSE).

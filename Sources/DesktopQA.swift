@@ -60,6 +60,17 @@ extension Desktop {
             s.create("Call the landlord", due: Date().addingTimeInterval(245), kind: .reminder)
             s.create("Review the draft", due: Date().addingTimeInterval(1500), kind: .task)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.showStatusMenu() }
+        case "missed", "missed-list", "missed-before":
+            // The same moment with and without the mark, then the list a click opens.
+            s.create("Review the draft", due: Date().addingTimeInterval(1500), kind: .task)
+            if scene != "missed-before" {
+                for (title, minutes) in [("Water the plants", 25.0), ("Take the bread out of the oven", 9.0)].prefix(scene == "missed" ? 1 : 2) {
+                    let row = Entry(title: title, kind: .reminder, dueAt: Date().addingTimeInterval(-minutes * 60))
+                    s.change { $0.add(row); $0.finish(row.id) }
+                    missed.add(row)
+                }
+            }
+            if scene == "missed-list" { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { _ = self.showMissedReminders() } }
         case "settings":
             s.settingsTab = argument("settings-tab").flatMap { Int($0) } ?? 0
             settings()
@@ -407,6 +418,11 @@ extension Desktop {
         let preferencesView = NSHostingView(rootView: Preferences(s: s, app: self))
         check(welcomeView.fittingSize.width >= 520, "first-run guide mounts")
         check(historyView.fittingSize.width >= 470, "searchable History mounts")
+        check(Features.assistants == (Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") != nil) &&
+              Features.assistants == hostedMac.available,
+              "without assistants the app answers no tockpin links and has no service to call")
+        let assistantView = NSHostingView(rootView: AssistantSettings(connection: remoteConnection, hosted: hostedMac))
+        check(assistantView.fittingSize.width > 0, "the assistants page still mounts")
         for tab in 0...6 {
             s.settingsTab = tab
             preferencesView.layoutSubtreeIfNeeded()

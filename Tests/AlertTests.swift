@@ -36,8 +36,26 @@ func runAlertTests() throws {
     var missed = MissedReminders()
     missed.add(answered); missed.add(closedApp); missed.add(answered)
     check(missed.rows.map(\.id) == [closedApp.id, answered.id], "missed reminders are listed once, latest first")
+    check(MissedReminders(saved: missed.saved) == missed, "a relaunch still knows what was missed")
+    check(MissedReminders(saved: Data("?".utf8)).rows.isEmpty, "an unreadable list starts empty")
+    missed.remove([closedApp.id])
+    check(missed.rows.map(\.id) == [answered.id], "answering one missed reminder keeps the others")
     missed.clear()
-    check(missed.rows.isEmpty, "seeing the list clears it")
+    check(missed.rows.isEmpty && missed.saved == nil, "seeing the list clears it")
+    check(MenuContent.iconLabel(stamp: "", missed: 0) == "Tockpin" && MenuContent.iconLabel(stamp: "Due", missed: 1) == "Tockpin, Due, 1 missed reminder" &&
+          MenuContent.iconLabel(stamp: "", missed: 2) == "Tockpin, 2 missed reminders", "VoiceOver hears about missed reminders")
+    let yesterday = entry("Old", dueIn: -86_400 * 2)
+    check(MenuContent.missedTime(yesterday, now: now).count > MenuContent.missedTime(entry("New", dueIn: 0), now: now).count,
+          "a reminder missed on another day shows its date")
+
+    var again = Timeline(running: [entry("Take the bread out", dueIn: -60)])
+    let first = again.running[0]
+    again.setSyncID(first.id, "apple")
+    again.finish(first.id, now: now)
+    let second = again.remindAgain(first, seconds: 600, now: now)
+    check(again.running == [second] && second.title == first.title && second.dueAt == now.addingTimeInterval(600) &&
+          second.reminderID == "apple" && again.entry(first.id)?.reminderID == nil && again.history.count == 1,
+          "snoozing a missed reminder starts it again with its Apple reminder")
 
     var many = Timeline(running: (1...9).map { entry("Timer \($0)", dueIn: Double($0) * 60) })
     many.add(answered)

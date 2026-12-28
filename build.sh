@@ -13,6 +13,10 @@ esac
 app=build/Tockpin.app
 mkdir -p $app/Contents/MacOS build/ModuleCache
 cp Info.plist $app/Contents/
+if [[ $(/usr/libexec/PlistBuddy -c "Print :TockpinAssistants" Info.plist) != true ]]; then
+  # Without assistants nothing should answer tockpin:// links, and the app doesn't need the service's address.
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" -c "Delete :TockpinHostedOrigin" $app/Contents/Info.plist
+fi
 
 compile() {
   local arch=$1 target=$1-apple-macos14.0 out=build/obj/$1

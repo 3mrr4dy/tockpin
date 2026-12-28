@@ -33,7 +33,7 @@ import CoreText
             clockFont.fontDescriptor.symbolicTraits == nativeClockFont.fontDescriptor.symbolicTraits
     }
 
-    static func image(_ title: String, previous: String? = nil, progress: Double = 1) -> NSImage {
+    static func image(_ title: String, previous: String? = nil, progress: Double = 1, marked: Bool = false) -> NSImage {
         let pose = StatusCountdown.formatTransition(progress: progress)
         let titleLine = title.isEmpty ? nil : line(title)
         let previousLine = previous.map { line($0) }
@@ -74,6 +74,14 @@ import CoreText
             context.addPath(face)
             context.setFillColor(NSColor.black.cgColor)
             context.fillPath(using: .evenOdd)
+            if marked {
+                // A dot in a gap of its own, so it reads as a mark in one colour on any menu bar.
+                let dot = CGRect(x: 12.6, y: 12.6, width: 4.8, height: 4.8)
+                context.setBlendMode(.clear)
+                context.fillEllipse(in: dot.insetBy(dx: -1.2, dy: -1.2))
+                context.setBlendMode(.normal)
+                context.fillEllipse(in: dot)
+            }
 
             if let display {
                 // Compare ink bounds, not the font's ascender/descender box.

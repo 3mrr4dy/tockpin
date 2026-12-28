@@ -13,13 +13,13 @@ shoot() {
   screencapture -x $region "$out/$name.png" || echo "::warning::Couldn't capture $name"
   kill $pid 2>/dev/null; wait $pid 2>/dev/null
 }
-for scene in widget timers timer-menu composer drag editor invalid late save-failed alert alert-task history upcoming welcome menu; do shoot "$scene" --scene=$scene; done
+for scene in widget timers timer-menu composer drag editor invalid late save-failed alert alert-task history upcoming welcome menu missed missed-list missed-before; do shoot "$scene" --scene=$scene; done
 for scene in entry-arabic entry-arabic-title entry-arabic-card entry-arabic-menu; do shoot "$scene" --scene=$scene -AppleLanguages "(ar)" -AppleLocale ar_EG; done
 for scene in entry-long entry-contrast entry-frosted; do shoot "$scene" --scene=$scene; done
-for scene in widget history; do shoot "$scene-dark" --scene=$scene --dark; done
+for scene in widget history missed-list; do shoot "$scene-dark" --scene=$scene --dark; done
 for scene in welcome-1 welcome-2 welcome-3 settings-banner settings-error assistant-asking assistant-paired; do shoot "$scene" --scene=$scene; done
 tabs=(general widget notifications focus assistants shortcuts about)
-for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
+for i in 1 2 3 4 6 7; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
 shoot settings-widget-dark --settings-tab=1 --dark
 
 # The README's pictures: one region of a plain page. They're 2x on a Retina display.

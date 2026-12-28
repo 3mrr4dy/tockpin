@@ -176,7 +176,7 @@ enum ComposerField: Equatable { case title, duration }
                                   "widgetDensity": "Medium", "alertDim": 0.18])
         sound = prefs.bool(forKey: "sound"); fullScreen = prefs.bool(forKey: "fullScreen")
         sync = prefs.bool(forKey: "sync"); pinWidget = prefs.bool(forKey: "desktopPinned")
-        tint = prefs.string(forKey: "tint") ?? "Violet"; opacity = prefs.double(forKey: "opacity")
+        tint = prefs.string(forKey: "tint") ?? "Violet"; opacity = min(1, max(0.3, prefs.double(forKey: "opacity")))
         glassStyle = prefs.string(forKey: "glassStyle") ?? detectedGlass; animateWidget = prefs.bool(forKey: "animateWidget")
         alternateAlertSound = prefs.bool(forKey: "alternateAlertSound")
         let oldFocusTrack = CuePlayer.FocusTrack(rawValue: prefs.string(forKey: "focusTrack") ?? "") ?? .off
@@ -292,6 +292,20 @@ enum ComposerField: Equatable { case title, duration }
         now = extendedAt
         change(keep: true) { $0.extend(item.id, seconds: Double(minutes) * 60, now: extendedAt) }
         if sync { syncEntry(item.id, mayCreate: true) }
+    }
+    /// Brings back a reminder that ended unanswered. Returns whether it started.
+    func remindAgain(_ item: Entry, in minutes: Int) -> Bool {
+        let startedAt = Date()
+        var again: Entry?
+        change(notify: false) { again = $0.remindAgain(item, seconds: Double(minutes) * 60, now: startedAt) }
+        guard let again, timeline.running.contains(again) else {
+            onChange?()
+            return false
+        }
+        now = startedAt
+        if sync { syncEntry(again.id, mayCreate: true) }
+        onChange?()
+        return true
     }
     func finish(_ item: Entry, cancel: Bool = false, mirrorToReminders: Bool = true) {
         // Refusing this would leave a full-screen alert that can't be closed.

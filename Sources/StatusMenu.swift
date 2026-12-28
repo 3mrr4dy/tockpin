@@ -37,7 +37,15 @@ extension Desktop {
         guard !missed.rows.isEmpty else { return }
         menu.addItem(.sectionHeader(title: "Missed"))
         for row in missed.rows.prefix(MenuContent.limit) {
-            menu.addItem(withTitle: MenuContent.missed(row), action: #selector(menuHistory), keyEquivalent: "").target = self
+            let item = menu.addItem(withTitle: MenuContent.missed(row), action: nil, keyEquivalent: "")
+            let actions = NSMenu()
+            for minutes in [5, 10, 30] {
+                actions.addItem(withTitle: "Snooze \(minutes) min", action: #selector(menuSnoozeMissed), keyEquivalent: "").tag = minutes
+            }
+            actions.addItem(.separator())
+            actions.addItem(withTitle: "Done", action: #selector(menuCompleteMissed), keyEquivalent: "")
+            for action in actions.items { action.target = self; action.representedObject = row }
+            item.submenu = actions
         }
         let hidden = missed.rows.count - MenuContent.limit
         if hidden > 0 {
@@ -66,9 +74,12 @@ extension Desktop {
     }
 
     func showStatusMenu() {
+        let listed = Set(missed.rows.map(\.id))
         bar.menu = statusMenu()
-        missed.clear()
-        defer { bar.menu = nil }
+        defer {
+            bar.menu = nil
+            missed.remove(listed)
+        }
         bar.button?.performClick(nil)
     }
 
@@ -83,6 +94,12 @@ extension Desktop {
     @objc private func menuAddTime(_ item: NSMenuItem) { if let row = timer(for: item) { s.extend(row, by: item.tag) } }
     @objc private func menuFinishTimer(_ item: NSMenuItem) { if let row = timer(for: item) { s.finish(row) } }
     @objc private func menuCancelTimer(_ item: NSMenuItem) { if let row = timer(for: item) { s.finish(row, cancel: true) } }
+    @objc private func menuSnoozeMissed(_ item: NSMenuItem) {
+        if let row = item.representedObject as? Entry { snoozeMissed(row, minutes: item.tag) }
+    }
+    @objc private func menuCompleteMissed(_ item: NSMenuItem) {
+        if let row = item.representedObject as? Entry { completeMissed(row) }
+    }
     @objc private func menuToggle() { setWidgetPinned(!s.pinWidget) }
     @objc private func menuEntry() { showComposer() }
     @objc private func menuHistory() { history() }

@@ -50,6 +50,33 @@ extension Desktop {
         check(overlays.isEmpty && titles(statusMenu()).first == "Missed" &&
               titles(statusMenu()).dropFirst().first?.hasPrefix("QA blocked, ") == true,
               "a reminder that closed unanswered is listed as missed")
+        check(bar.button?.accessibilityLabel() == "Tockpin, 1 missed reminder" && bar.button?.toolTip == "Missed: QA blocked",
+              "the menu-bar icon says a reminder was missed")
+        check(TrayDisplay.image("", marked: true).tiffRepresentation != TrayDisplay.image("").tiffRepresentation &&
+              TrayDisplay.image("2:40", marked: true).size == TrayDisplay.image("2:40").size && TrayDisplay.image("", marked: true).isTemplate,
+              "the missed mark changes the icon without moving anything")
+        func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        check(showMissedReminders() && missedPopover.isShown && missedPopover.rows.map(\.title) == ["QA blocked"] && !widget.isVisible,
+              "clicking the icon opens the missed reminder")
+        settle()
+        if let row { missedPopover.snooze(row, minutes: 10) }
+        settle()
+        let snoozed = s.timeline.active.first
+        check(!missedPopover.isShown && missed.rows.isEmpty && snoozed?.title == "QA blocked" &&
+              snoozed.map { abs($0.dueAt.timeIntervalSinceNow - 600) < 5 } == true, "snoozing it starts it again and clears the mark")
+        if let snoozed { s.finish(snoozed, cancel: true) }
+        if let row {
+            missed.add(row)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            check(showMissedReminders() && missedPopover.isShown, "a later one opens again")
+            settle()
+            missedPopover.close()
+            settle()
+            check(missed.rows.isEmpty && bar.button?.accessibilityLabel() == "Tockpin", "closing the list counts as seeing it")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            check(!showMissedReminders(), "with nothing missed the icon opens the widget as before")
+            missed.add(row)
+        }
         history()
         check(titles(statusMenu()) == usual, "opening History clears the missed list")
         windows["History"]?.close()

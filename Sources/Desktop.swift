@@ -37,7 +37,15 @@ final class KeyPanel: NSPanel {
     private var activity: NSObjectProtocol?
     private var knownDueDates: [UUID: Date] = [:]
     private var trayHadEntries = false
-    var missed = MissedReminders()
+    var missed = MissedReminders() {
+        didSet {
+            guard missed != oldValue else { return }
+            if !testing { s.prefs.set(missed.saved, forKey: Self.missedKey) }
+            showStatus()
+        }
+    }
+    private static let missedKey = "missedReminders"
+    let missedPopover = MissedPopover()
     /// Task alerts that closed by themselves, with the deadline they were for.
     private var dismissedAlerts: [UUID: Date] = [:]
     /// Alerts whose sound was played, so showing one again on new displays stays quiet.
@@ -86,6 +94,8 @@ final class KeyPanel: NSPanel {
         makeWidget()
         widget.alphaValue = 0
         widget.ignoresMouseEvents = true
+        if !testing { missed = MissedReminders(saved: s.prefs.data(forKey: Self.missedKey)) }
+        connectMissedPopover()
         alerts.onTimeout = { [weak self] row in self?.timeoutOverlay(row) }
         alerts.onPreviewDismissed = { [weak self] in self?.dismissAlertPreview() }
         alerts.onWithdrawn = { [weak self] in
@@ -103,7 +113,7 @@ final class KeyPanel: NSPanel {
             service.onAction = { [weak self] id, action in self?.handleNotification(id, action: action) }
             service.register()
             regularAlerts = RegularAlerts(state: s, service: service)
-            startConnections()
+            if Features.assistants { startConnections() }
             updates.startDaily()
         }
         s.tick()
@@ -221,7 +231,7 @@ final class KeyPanel: NSPanel {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard !testing else { return }
+        guard Features.assistants, !testing else { return }
         guard s != nil else { postponedRemoteURLs = Array(urls.prefix(1)); return }
         guard let first = urls.first else { return }
         remoteConnection.accept(first)
@@ -245,7 +255,7 @@ final class KeyPanel: NSPanel {
 
     @objc private func statusItemClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp { showStatusMenu() }
-        else { toggleFromStatusItem() }
+        else if !showMissedReminders() { toggleFromStatusItem() }
     }
 
     private func shortcutPressed(_ id: Int) {
@@ -458,17 +468,50 @@ final class KeyPanel: NSPanel {
         if becameEmpty && s.showWidget && !s.composerOpen && entryVisibility.mayHideEmptyTray {
             dismissTransientWidget()
         }
-        if let button = bar?.button {
-            let row = s.timeline.statusEntry
-            let stamp = row.map { $0.alerted ? "Due" : StatusCountdown.label(now: s.now, dueAt: $0.dueAt) } ?? ""
-            trayLabel.show(stamp, entryID: row?.id, on: button, animated: motionEnabled)
-            button.toolTip = row?.title ?? "Tockpin"
-        }
+        showStatus()
         layoutWidget()
         dismissedAlerts = dismissedAlerts.filter { dueDates[$0.key] == $0.value }
         soundedAlerts = soundedAlerts.filter { dueDates[$0.key] == $0.value }
         regularAlerts?.refresh(pending, seen: Set(dismissedAlerts.keys))
         showNextAlert(pending)
+    }
+
+    private func showStatus() {
+        guard let button = bar?.button else { return }
+        let row = s.timeline.statusEntry
+        let stamp = row.map { $0.alerted ? "Due" : StatusCountdown.label(now: s.now, dueAt: $0.dueAt) } ?? ""
+        trayLabel.show(stamp, entryID: row?.id, missed: missed.rows.count, on: button, animated: motionEnabled)
+        button.toolTip = missed.rows.first.map { "Missed: \($0.title)" } ?? row?.title ?? "Tockpin"
+    }
+
+    // MARK: Missed reminders
+
+    private func connectMissedPopover() {
+        missedPopover.onSnooze = { [weak self] row, minutes in self?.snoozeMissed(row, minutes: minutes) }
+        missedPopover.onDone = { [weak self] row in self?.completeMissed(row) }
+        missedPopover.onHistory = { [weak self] in self?.history() }
+        missedPopover.onSeen = { [weak self] rows in self?.missed.remove(Set(rows.map(\.id))) }
+    }
+
+    /// Returns whether a click on the menu-bar icon was about missed reminders.
+    func showMissedReminders() -> Bool {
+        guard !missedPopover.isShown else { missedPopover.close(); return true }
+        guard !missedPopover.justClosed else { return true }
+        guard !missed.rows.isEmpty, !alerts.isShowing, let button = bar.button else { return false }
+        // Ones deleted from History since then are gone here too.
+        missed.remove(Set(missed.rows.map(\.id).filter { s.timeline.entry($0) == nil }))
+        guard !missed.rows.isEmpty else { return false }
+        if s.showWidget && !s.pinWidget { dismissTransientWidget() }
+        missedPopover.show(missed.rows, under: button, animated: motionEnabled)
+        return true
+    }
+    func snoozeMissed(_ row: Entry, minutes: Int) {
+        if s.remindAgain(row, in: minutes) { missed.remove([row.id]) }
+    }
+    func completeMissed(_ row: Entry) {
+        missed.remove([row.id])
+        // It already ended here. A linked Apple reminder was left open because nobody had answered.
+        if s.sync { s.syncEntry(row.id, mayCreate: false) }
     }
 
     private func showNextAlert(_ pending: [Entry]) {

@@ -25,6 +25,9 @@
 		<key>CFBundleURLName</key><string>com.amrrady.tockpin.remote</string>
 		<key>CFBundleURLSchemes</key><array><string>tockpin</string></array>
 	</dict></array>
+	<!-- Connecting ChatGPT or Claude: true shows it, false hides it and keeps the app from opening any connection. -->
+	<key>TockpinAssistants</key>
+	<false/>
 	<!-- HTTPS origin of the hosted Tockpin service (no path). Leave empty to offer only self-hosted. -->
 	<key>TockpinHostedOrigin</key>
 	<string>https://tockpin-hosted.3aam.workers.dev</string>

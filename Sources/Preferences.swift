@@ -65,6 +65,15 @@ struct Preferences: View {
                         ("Notifications", "app.badge", 88.0), ("Focus", "scope", 50.0),
                         ("Assistants", "link", 70.0), ("Shortcuts", "keyboard", 70.0), ("About", "info.circle", 53.0)]
 
+    /// Tabs keep their numbers, so a hidden one doesn't move the others.
+    private var shownTabs: [Int] { tabs.indices.filter { $0 != 4 || Features.assistants } }
+
+    private var privacyText: String {
+        "Your timers and history are stored on this Mac. Apple Reminders gets your timers only if you turn on sync. " +
+        (Features.assistants ? "If you connect an assistant, it can see running timers and start or cancel reminders, and those requests pass through the Tockpin service or your own server. " : "") +
+        "Once a day Tockpin asks GitHub whether a newer version is out; you can turn that off in About."
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -95,7 +104,7 @@ struct Preferences: View {
         .tint(Color.tockpinBlue)
         .sheet(isPresented: $ui.choosingPosition) { PositionChooser(app: app) }
         .alert("Privacy", isPresented: $ui.showPrivacy) { Button("OK") {} } message: {
-            Text("Your timers and history are stored on this Mac. Apple Reminders gets your timers only if you turn on sync. If you connect an assistant, it can see running timers and start or cancel reminders, and those requests pass through the Tockpin service or your own server. Once a day Tockpin asks GitHub whether a newer version is out; you can turn that off in About.")
+            Text(privacyText)
         }
         .onChange(of: s.settingsTab) { _, tab in
             if tab != 5, s.recordingShortcut != nil { app.stopShortcutRecording() }
@@ -106,7 +115,7 @@ struct Preferences: View {
 
     private var tabStrip: some View {
         HStack(spacing: 2) {
-            ForEach(tabs.indices, id: \.self) { index in
+            ForEach(shownTabs, id: \.self) { index in
                 let selected = index == s.settingsTab
                 Button {
                     guard !selected else { return }
@@ -142,7 +151,7 @@ struct Preferences: View {
         case 1: widget
         case 2: notifications
         case 3: focus
-        case 4: AssistantSettings(connection: app.remoteConnection, hosted: app.hostedMac)
+        case 4 where Features.assistants: AssistantSettings(connection: app.remoteConnection, hosted: app.hostedMac)
         case 5: shortcuts
         case 6: about
         default: general

@@ -84,7 +84,7 @@ extension Timeline {
                       RemoteReminderCommand.milliseconds(previous.dueAt) == requestedDueMs else { return rejected }
                 return (.init(id: id, status: "saved", dueAtMs: requestedDueMs), false)
             }
-            add(Entry(id: command.id, title: title, kind: .reminder, createdAt: now, dueAt: due))
+            add(Entry(id: command.id, title: EntryText.oneLine(title), kind: .reminder, createdAt: now, dueAt: due))
             return (.init(id: id, status: "saved", dueAtMs: requestedDueMs), true)
         default:
             return rejected
