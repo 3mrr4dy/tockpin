@@ -84,3 +84,31 @@ void TockpinReleaseDragAudio(void *handle) {
     @try { [audio.player stop]; [audio.engine stop]; }
     @catch (__unused NSException *exception) {}
 }
+
+#import <CoreGraphics/CoreGraphics.h>
+@interface CGVirtualDisplayMode : NSObject
+- (instancetype)initWithWidth:(NSUInteger)w height:(NSUInteger)h refreshRate:(double)r;
+@end
+@interface CGVirtualDisplaySettings : NSObject
+@property (strong) NSArray *modes; @property unsigned int hiDPI;
+@end
+@interface CGVirtualDisplayDescriptor : NSObject
+@property (strong) dispatch_queue_t queue; @property (copy) NSString *name;
+@property unsigned int maxPixelsWide, maxPixelsHigh, productID, vendorID, serialNum; @property CGSize sizeInMillimeters;
+@end
+@interface CGVirtualDisplay : NSObject
+- (instancetype)initWithDescriptor:(id)d; - (BOOL)applySettings:(id)s; @property (readonly) unsigned int displayID;
+@end
+static id qaDisplay;
+unsigned int TockpinQADisplay(bool on) {
+    if (!on) { qaDisplay = nil; return 0; }
+    CGVirtualDisplayDescriptor *d = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
+    if (!d) return 0;
+    d.queue = dispatch_get_global_queue(0, 0); d.name = @"QA"; d.maxPixelsWide = 1280; d.maxPixelsHigh = 720;
+    d.productID = 0x1234; d.vendorID = 0x3456; d.serialNum = 7; d.sizeInMillimeters = CGSizeMake(600, 340);
+    CGVirtualDisplay *v = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d];
+    CGVirtualDisplaySettings *t = [NSClassFromString(@"CGVirtualDisplaySettings") new];
+    t.hiDPI = 0; t.modes = @[[[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:1280 height:720 refreshRate:60],
+                             [[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:1024 height:576 refreshRate:60]];
+    [v applySettings:t]; qaDisplay = v; return v.displayID;
+}

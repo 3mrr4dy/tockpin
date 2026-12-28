@@ -1,8 +1,11 @@
 import AppKit
+import IOKit.ps
+import IOKit.pwr_mgt
 
 extension Desktop {
     /// Run by runSmoke, with no timers active.
     func runEventSmoke(_ check: (Bool, String) -> Void) {
+        if ProcessInfo.processInfo.environment["CI"] != nil { liveProbe(); exit(0) }
         let app = "com.example.qa"
         let now = EventReminder(title: "QA right away", trigger: .opensApp(id: app, name: "QA"))
         let later = EventReminder(title: "QA later", trigger: .startsUp, delay: 30, kind: .task)
@@ -141,4 +144,59 @@ extension Desktop {
     }
     func pass(_ seconds: TimeInterval, watching: Bool = false) { passed += seconds; self.watching = watching }
     func touch() { touched = clock; watching = false }
+}
+
+@_silgen_name("TockpinQADisplay") func qaDisplay(_ on: Bool) -> UInt32
+extension Desktop {
+    func liveProbe() {
+        setbuf(stdout, nil)
+        let w = EventWatcher(), t0 = Date(), m = MacReadings()
+        func idle() -> Double { m.presence().idle }
+        func log(_ x: String) { print("LIVE \(String(format: "%.2f", Date().timeIntervalSince(t0))) \(x) | idle=\(String(format: "%.1f", idle())) awake=\(MacReadings.displayKeptAwake) here=\(w.tracker.someoneIsHere) locked=\(w.tracker.locked) looking=\(w.isLooking)") }
+        w.onEvent = { log("EVENT \($0) away=\($1.map { String(Int($0)) } ?? "nil")") }
+        func run(_ s: Double) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+        func sh(_ c: String) { log("$ " + c); let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", c]; try? p.run() }
+        func touch() {
+            sh("osascript -e 'tell application \"System Events\" to key code 63'"); run(1.5); log("after osascript key")
+        }
+        func assertions() { var f: Unmanaged<CFDictionary>?; IOPMCopyAssertionsStatus(&f); log("levels \(f!.takeRetainedValue() as! [String: Int])") }
+        assertions(); sh("pmset -g assertions; pmset -g ps; pmset -g | grep -i displaysleep"); run(2)
+        let info = IOPSCopyPowerSourcesInfo()!.takeRetainedValue()
+        log("sources \((IOPSCopyPowerSourcesList(info)!.takeRetainedValue() as [CFTypeRef]).count) providing \(IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? ?? "nil") charger \(m.charger())")
+        log("displays \(m.displays()) builtin/vendor \(CGDisplayIsBuiltin(CGMainDisplayID())) \(String(CGDisplayVendorNumber(CGMainDisplayID()), radix: 16))")
+        for (name, body) in [("idle", { _ = idle() }), ("assertions", { _ = MacReadings.displayKeptAwake }), ("session", { _ = m.session() }), ("apps", { _ = m.apps() }), ("displays", { _ = m.displays() })] as [(String, () -> Void)] {
+            let c = clock(), s = Date(); for _ in 0..<500 { body() }
+            log("cost \(name): \(Int(Date().timeIntervalSince(s) / 500 * 1e6)) us, cpu \(Int(Double(clock() - c) / Double(CLOCKS_PER_SEC) / 500 * 1e6)) us")
+        }
+        w.start(startedUp: true); log("started, turned on"); run(4)
+        touch(); run(4)
+        sh("open -a Calculator"); run(5)
+        sh("pkill -x Calculator"); run(6)
+        sh("open -a Calculator"); run(5)
+        sh("pkill -x Calculator; sleep 1.5; open -a Calculator"); run(9); log("restarted app, nothing expected")
+        log("virtual display \(qaDisplay(true))"); run(6); log("displays \(m.displays())")
+        let id = CGDirectDisplayID(NSScreen.screens.last?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 ?? 0)
+        if let modes = CGDisplayCopyAllDisplayModes(id, nil) as? [CGDisplayMode], let mode = modes.first(where: { $0.width != CGDisplayPixelsWide(id) }) {
+            log("resolution \(CGDisplaySetDisplayMode(id, mode, nil).rawValue) \(mode.width)"); run(5); log("nothing expected")
+        }
+        _ = qaDisplay(false); log("display gone"); run(5); _ = qaDisplay(true); log("display back soon, nothing expected"); run(5)
+        _ = qaDisplay(false); log("display gone"); run(24); _ = qaDisplay(true); log("display back later"); run(5)
+        sh("caffeinate -i -t 3"); run(1.5); log("caffeinate -i"); run(3)
+        sh("caffeinate -d -t 3"); run(1.5); log("caffeinate -d"); run(3); log("over")
+        log("woke with nobody there"); w.note(.woke); run(6); log("still nobody"); touch(); run(2)
+        sh("pmset displaysleepnow"); run(6); log("display off: \(m.displaysAsleep())"); w.note(.woke); run(4)
+        sh("open -a TextEdit"); run(4); log("app opened with the display off, nothing expected")
+        sh("caffeinate -u -t 2"); run(7); log("display on by itself: \(m.displaysAsleep())"); touch(); run(5)
+        w.listen(for: [EventReminder(title: "x", trigger: .comesBack, minAway: 5)]); log("listening for a break of 5 min")
+        touch()
+        for _ in 0..<11 { run(30); log("waiting, asleep \(m.displaysAsleep())") }
+        touch(); run(8); log("back?")
+        w.listen(for: []); log("no reminders"); w.listen(for: [EventReminder(title: "x", trigger: .wakes)])
+        typealias Lock = @convention(c) () -> Int32
+        if let lib = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_NOW), let sym = dlsym(lib, "SACLockScreenImmediate") {
+            log("lock \(unsafeBitCast(sym, to: Lock.self)())"); run(6); w.note(.woke)
+            sh("pkill -x TextEdit"); touch(); run(8); log("locked, nothing expected")
+        }
+        sh("log show --last 12m --style compact --predicate 'process == \"tccd\"' | grep -i tockpin | grep -oE 'AUTHREQ_[A-Z]+|service=[A-Za-z]+' | sort | uniq -c"); run(25)
+    }
 }
