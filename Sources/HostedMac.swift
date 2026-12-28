@@ -1,8 +1,8 @@
 import AppKit
+import Combine
 import CryptoKit
 import LocalAuthentication
 import Security
-import SwiftUI
 
 // The hosted service is the default way to connect an assistant. A release names it with the
 // TockpinHostedOrigin key in Info.plist; a private pilot build can still bundle HostedPilotConfig.plist
@@ -56,11 +56,6 @@ private func hostedSecret() throws -> String {
     return Data(buffer).hostedHex
 }
 
-private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
 @MainActor final class HostedMac: ObservableObject {
     struct Saved: Codable {
         let origin: URL
@@ -98,9 +93,9 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
     private static let accountPreference = "HostedPairingKeychainAccount"
     private static let skipLegacyPreference = "HostedPairingSkipLegacy"
     private var apply: ((RemoteReminderCommand) -> RemoteReminderReply)?
-    private var task: Task<Void,Never>?
-    private var generation = UUID()
-    private let session = URLSession(configuration:.ephemeral,delegate:PilotNoRedirect(),delegateQueue:nil)
+    private let relay = RelaySocket()
+    private var handshake: Task<Void, Never>?
+    private let session = URLSession.withoutRedirects()
 
     private func keychain(_ account: String) -> [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.amrrady.tockpin.hosted-pilot",kSecAttrAccount as String:account]
@@ -253,9 +248,8 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
             guard try await post(endpoint(saved.origin,saved.id,"disconnect"),token:saved.token,data:[String:String]()) != nil else {
                 throw URLError(.badServerResponse)
             }
-            generation = UUID()
-            task?.cancel()
-            task = nil
+            handshake?.cancel()
+            relay.stop()
             connected = nil
             paired = false
             let result = storedAccount.map { account in
@@ -295,69 +289,40 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
         connected = saved
         paired = true
         status = "Finish connecting in your browser."
-        generation = UUID()
-        let run = generation
-        task?.cancel()
-        task = Task { [weak self] in
-            var delay = 2
-            while let self, self.generation == run, !Task.isCancelled {
-                if await self.relay(saved,generation:run) { delay = 2 }
-                if self.generation != run || Task.isCancelled { break }
+        guard let apply, let url = URL(string:endpoint(saved.origin,saved.id,"socket").absoluteString
+            .replacingOccurrences(of:"https://",with:"wss://",options:.anchored)) else { return }
+        var request = URLRequest(url:url,timeoutInterval:10)
+        request.setValue("Bearer "+saved.token,forHTTPHeaderField:"Authorization")
+        relay.start(request, firstRetry: 2, apply: apply) { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .opened:
+                self.status = "Mac online · waiting for \(saved.client ?? "your assistant")"
+                self.waitForAssistant(saved)
+            case .answering: self.status = self.connectedStatus(saved)
+            case .lost:
+                self.handshake?.cancel()
                 self.status = "Reconnecting…"
-                try? await Task.sleep(for:.seconds(delay))
-                delay = min(30,delay*2)
             }
         }
     }
-    private func relay(_ saved: Saved,generation: UUID) async -> Bool {
-        guard let wsURL = URL(string:endpoint(saved.origin,saved.id,"socket").absoluteString.replacingOccurrences(of:"https://",with:"wss://",options:.anchored)) else { return false }
-        var req = URLRequest(url:wsURL,timeoutInterval:10)
-        req.setValue("Bearer "+saved.token,forHTTPHeaderField:"Authorization")
-        let socket = session.webSocketTask(with:req)
-        socket.maximumMessageSize = 24*1024
-        socket.resume()
-        var opened = false
-        defer { socket.cancel(with:.normalClosure,reason:nil) }
-        do {
-            try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (done:CheckedContinuation<Void,Error>) in
-                    socket.sendPing { error in
-                        if let error { done.resume(throwing:error) } else { done.resume() }
-                    }
-                }
-                guard self.generation == generation,!Task.isCancelled else { return }
-                opened = true
-                self.status = "Mac online · waiting for \(saved.client ?? "your assistant")"
-                let handshake = Task { [weak self] in
-                    for attempt in 0..<60 {
-                        guard let self, self.generation == generation, !Task.isCancelled else { return }
-                        if let bytes = try? await self.post(self.endpoint(saved.origin,saved.id,"state"),
-                                                           token:saved.token,data:[String:String]()),
-                           let state = try? JSONDecoder().decode(LinkState.self,from:bytes), state.assistantConnected {
-                            guard self.generation == generation, !Task.isCancelled else { return }
-                            self.status = self.connectedStatus(saved)
-                            return
-                        }
-                        if attempt == 59 {
-                            self.status = "\(saved.client ?? "Assistant") connection not confirmed"
-                            return
-                        }
-                        try? await Task.sleep(for:.seconds(2))
-                    }
-                }
-                defer { handshake.cancel() }
-                while self.generation == generation,!Task.isCancelled {
-                    guard case .string(let text) = try await socket.receive(),
-                          self.generation == generation,!Task.isCancelled,
-                          let command = try? JSONDecoder().decode(RemoteReminderCommand.self,from:Data(text.utf8)),
-                          let reply = self.apply?(command) else { continue }
+
+    private func waitForAssistant(_ saved: Saved) {
+        handshake?.cancel()
+        handshake = Task { [weak self] in
+            for attempt in 0..<60 {
+                guard let self, !Task.isCancelled else { return }
+                let bytes = try? await self.post(self.endpoint(saved.origin,saved.id,"state"),
+                                                 token:saved.token,data:[String:String]())
+                guard !Task.isCancelled else { return }
+                if let bytes, let state = try? JSONDecoder().decode(LinkState.self,from:bytes), state.assistantConnected {
                     self.status = self.connectedStatus(saved)
-                    let bytes = try JSONEncoder().encode(reply)
-                    try await socket.send(.string(String(decoding:bytes,as:UTF8.self)))
+                    return
                 }
-            } onCancel: { socket.cancel(with:.goingAway,reason:nil) }
-        } catch {}
-        return opened
+                if attempt == 59 { self.status = "\(saved.client ?? "Assistant") connection not confirmed" }
+                else { try? await Task.sleep(for:.seconds(2)) }
+            }
+        }
     }
 }
 
