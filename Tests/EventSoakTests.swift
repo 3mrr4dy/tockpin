@@ -6,7 +6,7 @@ import Foundation
 func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...400) } }
 
 @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>) {
-    let zone = NSTimeZone.default
+    let zone = NSTimeZone.default, began = Date()
     defer { NSTimeZone.default = zone }
     var total = Life.Tally(), found: [String: (count: Int, plan: Plan)] = [:]
     for seed in seeds {
@@ -24,6 +24,7 @@ func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds:
         life.story.forEach { print("  \($0)") }
         print("  => \(life.failure?.text ?? "it no longer fails")")
     }
+    print("The simulation took \(Int(Date().timeIntervalSince(began))) s")
     fflush(stdout)
     guard found.isEmpty else { fatalError("The event simulation found \(found.count) kinds of failure") }
     print("PASS \(seeds.count) random lives, \(total.days) days: \(total.returns) returns, \(total.events) events and \(total.alerts) alerts kept their promises")
@@ -160,13 +161,13 @@ private struct Plan {
     /// A reminder as the person knows it.
     struct Mine {
         var row: EventReminder
-        /// `sure` is false when it isn't decided whether that start uses up the day.
-        var last: (at: Double, day: Int, sure: Bool)?
+        /// `usesDay`: its alert was seen. `.may` where that isn't decided, as for one cancelled by hand.
+        var last: (at: Double, day: Int, usesDay: Need)?
         var days = Set<Int>()
     }
     struct Running {
         var title: String, due: Double, owner: UUID?, startedAt: Double
-        var isDue = false, dueSince = 0.0
+        var isDue = false, dueSince = 0.0, automatic = false
         var presentedAt: Double?, seenAt: Double?
     }
     struct Awaited { let event: MacEvent; var must: Bool, deadline: Double }
@@ -191,7 +192,7 @@ private struct Plan {
     // The Mac
     private var on = true, asleep = false, displayOn = true, locked = false, otherUser = false
     private var darkSince: Double?, darkFor = 0.0, slept = false, lockedByPerson = false, usedByOther = false, darkness = 0
-    private var openApps = Set<Int>(), quitAt: [Int: Double] = [:], loginApps: [Int: Double] = [:]
+    private var openApps = Set<Int>(), quitAt: [Int: Double] = [:], openedAt: [Int: Double] = [:], loginApps = Set<Int>()
     private var boot = 1, bootSeen = 1
     private var wokeAt = -Double.infinity
 
@@ -209,7 +210,9 @@ private struct Plan {
     private var launch = 0, running = false, launchedAt = 0.0
     private var store: TimelineStore, timeline = Timeline(), reminders: EventReminders
     private var tracker = ReturnTracker(locked: false), known = OpenApps(ids: [])
-    private var ticksAfterWake = true, bannersOn = false, unsaved = false, diskFull = false
+    private var ticks = true, bannersOn = false, unsaved = false, diskFull = false
+    /// What it knows about the display, the lock and the account, from notifications only.
+    private var away = Set<Int>(), sleepNoticed = 0.0, held = Set<UUID>(), opening = Set<String>(), loginEnds = 0.0
     private var displayed: UUID?, posted = Set<UUID>(), progressAt = 0.0
     private var startedNow: [(owner: UUID, id: UUID, due: Double)] = []
 
@@ -302,7 +305,7 @@ private struct Plan {
             tell("\(Plan.apps[app]) relaunches itself")
             quitApp(app, late: late(0.2))
             pass(step.seed == 0 ? 2 : dice.between(0.5, 7))
-            openApps.insert(app); appsChanged(late: late(0.2))
+            openApps.insert(app); openedAt[app] = clock; appsChanged(late: late(0.2))
         case .lock:
             guard here else { break }
             tell("locks the screen")
@@ -347,7 +350,7 @@ private struct Plan {
             tell("shuts the Mac down")
             setDiskFull(false)
             if running { quitTockpin() }
-            on = false; displayOn = false; queue = []; channels = [:]; openApps = []; quitAt = [:]; loginApps = [:]
+            on = false; displayOn = false; queue = []; channels = [:]; openApps = []; quitAt = [:]; openedAt = [:]; loginApps = []
             look()
         case .turnOn, .restartLocked:
             guard !on else { break }
@@ -397,7 +400,7 @@ private struct Plan {
             guard !counting.isEmpty else { break }
             let row = counting[step.n % counting.count]
             tell("cancels \(row.title)")
-            if let i = mine.firstIndex(where: { $0.row.id == timers[row.id]?.owner }) { mine[i].last?.sure = false }
+            if let i = mine.firstIndex(where: { $0.row.id == timers[row.id]?.owner }) { mine[i].last?.usesDay = .may }
             changeTimers { $0.finish(row.id, cancelled: true, now: self.date) }
             end(row.id)
         case .fillDisk, .freeDisk:
@@ -422,11 +425,11 @@ private struct Plan {
         case .toggle:
             row.isOn.toggle()
             tell("turns \(row.title) \(row.isOn ? "on" : "off")")
-            setOn(row.id, row.isOn)
+            reminders.setOn(row.id, row.isOn, at: date)
             if !row.isOn { stopped(old, index: index) }
         case .delete:
             tell("deletes \(row.title)")
-            reminders.delete(row.id)
+            reminders.delete(row.id, at: date)
             stopped(old, index: index)
             mine.remove(at: index)
             return
@@ -442,8 +445,8 @@ private struct Plan {
             }
             tell("edits \(row.title): now \(describe(row))")
             // As the page sends it, with whatever it knew about the last start.
-            reminders.save(row)
-            if act == .frequency { mine[index].last?.sure = false }
+            reminders.save(row, at: date)
+            if act == .frequency, mine[index].last?.usesDay == .must { mine[index].last?.usesDay = .may }
         }
         mine[index].row = row
     }
@@ -492,10 +495,12 @@ private struct Plan {
     }
     private func wake(lit: Bool, late: (Double, Double, Double)) {
         let locks = locksOnWaking
-        asleep = false; wokeAt = clock; ticksAfterWake = false
+        asleep = false; wokeAt = clock; ticks = false
         if locks { lockScreen(late: late.2) }
         notify(.woke, late: late.0)
         if lit { lighten(); notify(.displaysWoke, late: late.1) }
+        // One of Tockpin's own clocks can go off before macOS says anything.
+        if late.0 > 0.7 { after(late.0 / 2, launch: launch) { self.clockTick() } }
         look()
     }
     private func comeBack(_ dice: inout Dice, prompt: Bool) {
@@ -519,7 +524,7 @@ private struct Plan {
             after(dice.between(0, 15)) {
                 guard !self.openApps.contains(app) else { return }
                 self.tell("\(Plan.apps[app]) opened at login")
-                self.loginApps[app] = self.clock
+                self.loginApps.insert(app)
                 self.openApp(app, late: 0)
             }
         }
@@ -527,7 +532,7 @@ private struct Plan {
         look()
     }
     private func openApp(_ app: Int, late: Double) {
-        openApps.insert(app)
+        openApps.insert(app); openedAt[app] = clock
         guard running else { return }
         let gone = clock - (quitAt[app] ?? -.infinity)
         if gone >= 8 { expect(.openedApp(id: "app.\(app)"), must: gone >= 15, within: 6) }
@@ -592,7 +597,7 @@ private struct Plan {
             let first = queue.min { ($0.at, $0.order) < ($1.at, $1.order) }
             var next = (first.map { $0.at + asleepFor } ?? .infinity, 0)
             if running {
-                if ticksAfterWake, let due = timers.values.filter({ !$0.isDue }).map(\.due).min(), due - offset < next.0 { next = (due - offset, 1) }
+                if ticks, let due = timers.values.filter({ !$0.isDue }).map(\.due).min(), due - offset < next.0 { next = (due - offset, 1) }
                 if let at = reaction?.at, at < next.0 { next = (at, 2) }
             }
             guard next.0 <= end else { break }
@@ -604,7 +609,7 @@ private struct Plan {
                 if item.launch == nil || item.launch == launch && running { item.run() }
             case 1:
                 clock += 0.001 // Past it, whatever the rounding.
-                tick()
+                clockTick()
             default: react(reaction!.id)
             }
             checkWaits()
@@ -638,33 +643,59 @@ private struct Plan {
         channels[channel] = at
         guard running else { return }
         after(at - uptime, launch: launch) {
-            if change == .woke { self.ticksAfterWake = true; self.tick() }
+            if change == .woke { self.catchUp() }
             if self.there && self.heardBack == nil && [.woke, .displaysWoke, .unlocked, .switchedBack].contains(change) { self.heardBack = self.clock }
-            self.report(self.tracker.note(change, at: self.clock))
+            switch change {
+            case .locked, .displaysSlept, .switchedAway: self.away.insert(channel)
+            case .unlocked, .displaysWoke, .switchedBack:
+                if self.away.remove(channel) != nil && self.away.isEmpty { self.noteShown() }
+            case .woke, .startedUp: break
+            }
+            self.note(change)
         }
     }
+    private func note(_ change: ReturnTracker.Change) {
+        if change == .woke { sleepNoticed = asleepFor }
+        report(tracker.note(change, at: clock))
+    }
+    private func noticeSleep() { if asleepFor - sleepNoticed > 1 { note(.woke) } }
+    private func catchUp() { ticks = true; noticeSleep(); tick() }
+    private func clockTick() { catchUp(); reminders.retrySave() }
     private func report(_ events: [MacEvent]) {
         if let at = tracker.settlesAt {
             after(at - clock, launch: launch) {
                 guard let at = self.tracker.settlesAt, self.clock >= at - 0.01 else { return }
-                self.report(self.tracker.settle(locked: self.locked, displaysAsleep: !self.displayOn, at: self.clock))
+                self.settle()
             }
         }
         events.forEach(arrive)
+        refresh()
     }
+    private func settle() { report(tracker.settle(locked: locked, displaysAsleep: !displayOn, at: clock)) }
     private var openIDs: Set<String> { Set(openApps.map { "app.\($0)" }) }
     private func appsChanged(late: Double) {
         guard running else { return }
-        after(late, launch: launch) {
-            let opened = self.known.update(self.openIDs)
-            guard !opened.isEmpty else { return }
-            self.after(1, launch: self.launch) { opened.sorted().forEach { self.arrive(.openedApp(id: $0)) } }
+        after(late, launch: launch) { self.updateApps() }
+    }
+    private func updateApps() {
+        let opened = known.update(openIDs, at: clock)
+        guard !opened.isEmpty else { return }
+        opening.formUnion(opened)
+        after(1, launch: launch) {
+            self.opening.subtract(opened)
+            self.report(opened.sorted().map { .openedApp(id: $0) })
         }
+        refresh()
+    }
+    /// Whether the event that starts this reminder again is on its way.
+    private func isComing(_ event: MacEvent) -> Bool {
+        if case .openedApp(let id) = event { return opening.contains(id) || (clock < loginEnds && !known.ids.contains(id)) }
+        return tracker.expects(event, at: clock)
     }
 
     private func launchTockpin() {
         let before = (rows: reminders.rows, running: timeline.running, history: timeline.history)
-        launch += 1; running = true; launchedAt = uptime; ticksAfterWake = true
+        launch += 1; running = true; launchedAt = uptime; ticks = true
         slept = false; darkFor = 0; carried = []; awaited = []; handledAt = []; heardBack = there ? clock : nil
         displayed = nil; if !bannersOn { posted = [] }
         reminders = EventReminders(url: folder.appendingPathComponent("event-reminders.json"))
@@ -675,42 +706,43 @@ private struct Plan {
         if launch > 1 && (reminders.rows != before.rows || reminders.error != nil) {
             fail("reminders changed on disk", "after a relaunch \(reminders.rows.map(describe)) instead of \(before.rows.map(describe)) \(reminders.error ?? "")")
         }
-        if timeline.running != before.running || timeline.history.map(\.id) != before.history.map(\.id) {
+        if timeline.running != before.running || byID(timeline.history) != byID(before.history) {
             fail("timers changed on disk", "running or ended timers differ after a relaunch")
         }
         connect()
-        tick()
         let startedUp = bootSeen != boot
         bootSeen = boot
+        away = locked ? [0] : []
         tracker = ReturnTracker(locked: locked, switchedAway: otherUser)
-        known = OpenApps(ids: openIDs)
-        guard startedUp else { return }
-        for app in openApps {
-            // Opened at login just before Tockpin: it counts all the same. Longer ago, either is right.
-            expect(.openedApp(id: "app.\(app)"), must: clock - (loginApps[app] ?? -.infinity) < 30, within: 8)
+        sleepNoticed = asleepFor; held = []; opening = []; loginEnds = -.infinity
+        known = OpenApps(ids: Set(openApps.filter { !startedUp || clock - (openedAt[$0] ?? 0) >= 180 }.map { "app.\($0)" }))
+        if startedUp {
+            for app in openApps {
+                // Opened at login just before Tockpin: it counts all the same. Longer ago, or by hand, either is right.
+                expect(.openedApp(id: "app.\(app)"), must: loginApps.contains(app) && clock - openedAt[app]! < 30, within: 8)
+            }
+            if there { expect(.startedUp, must: true, within: 8) } else { carry(.startedUp, .must) }
+            loginEnds = clock + 30
+            after(30, launch: launch) { self.refresh() }
+            updateApps()
+            note(.startedUp)
         }
-        if there { expect(.startedUp, must: true, within: 8) } else { carry(.startedUp, .must) }
-        report(tracker.note(.startedUp, at: clock))
+        tick()
     }
+    private func byID(_ rows: [Entry]) -> [UUID: Entry] { Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
     private func connect() {
-        reminders.isActive = { [unowned self] id in self.timeline.running.contains { $0.id == id } }
+        reminders.timer = { [unowned self] id in self.timeline.running.first { $0.id == id } }
+        reminders.cancel = { [unowned self] id in self.changeTimers { $0.finish(id, cancelled: true, now: self.date) } }
         reminders.start = { [unowned self] row, due in
             var entry: Entry?
-            self.changeTimers {
-                entry = $0.add(row.title, row.kind, due: due, now: self.date)
-                if due <= self.date { $0.reconcile(at: self.date) }
-            }
+            self.changeTimers { entry = $0.startAutomatic(row.title, row.kind, due: due, replacing: row.lastTimer, now: self.date) }
             self.startedNow.append((row.id, entry!.id, due.timeIntervalSince1970))
             return entry!.id
         }
     }
-    private func setOn(_ id: UUID, _ on: Bool) {
-        guard var row = reminders.rows.first(where: { $0.id == id }) else { return }
-        row.isOn = on
-        reminders.save(row)
-    }
     private func quitTockpin() {
         if unsaved { changeTimers { _ in } }
+        reminders.retrySave()
         running = false; awaited = []; carried = []; displayed = nil
     }
 
@@ -723,22 +755,28 @@ private struct Plan {
         after(0, launch: launch) { self.refresh() }
     }
     private func tick() {
-        for (id, timer) in timers where !timer.isDue && timer.due <= wall { timers[id]!.isDue = true; timers[id]!.dueSince = uptime }
+        markDue()
         if timeline.running.contains(where: { !$0.alerted && $0.dueAt <= date }) { changeTimers { $0.reconcile(at: self.date) } }
         refresh()
     }
-    private func isHeld(_ row: Entry) -> Bool { false }
+
+    private func markDue() {
+        for (id, timer) in timers where !timer.isDue && timer.due <= wall { timers[id]!.isDue = true; timers[id]!.dueSince = uptime }
+    }
 
     /// What Desktop's refresh and RegularAlerts put on the screen.
     private func refresh() {
         guard failure == nil else { return }
-        let pending = timeline.pending.filter { !isHeld($0) }
-        posted.formIntersection(pending.map(\.id))
+        let due = timeline.pending
+        let held = Set(due.map(\.id).filter { id in reminders.reminder(startedBy: id).map { isComing($0.trigger.event) && reminders.starts($0, at: date) } == true })
+        if !held.isSubset(of: self.held) { after(ReturnTracker.settling, launch: launch) { self.settle() } }
+        self.held = held
+        posted.formIntersection(due.map(\.id))
         if bannersOn {
             displayed = nil
-            for row in pending where posted.insert(row.id).inserted { present(row) }
+            for row in due where !held.contains(row.id) && posted.insert(row.id).inserted { present(row) }
         } else {
-            let next = pending.first { !posted.contains($0.id) }
+            let next = due.first { !held.contains($0.id) && !posted.contains($0.id) }
             guard next?.id != displayed else { return }
             displayed = next?.id; progressAt = uptime
             if let next { present(next) }
@@ -749,11 +787,22 @@ private struct Plan {
         if !timer.isDue { return fail("alert before its time", "\(row.title) alerts \(length(timer.due - wall)) early") }
         timers[row.id]!.presentedAt = clock
         if there { see(row.id) }
+        if away.isEmpty || bannersOn { noteShown() }
     }
+    /// Tells the reminders which alert is in front of somebody, as far as Tockpin can know.
+    private func noteShown() {
+        for id in shownNow {
+            // Behind the lock or in the dark, it can't know yet, and a banner waits in Notification Center.
+            if timers[id]?.seenAt == nil, let i = owner(of: id), mine[i].last?.usesDay == .no { mine[i].last?.usesDay = .may }
+            reminders.noteShown(id, at: date)
+        }
+    }
+    private func owner(of timer: UUID) -> Int? { timers[timer]?.owner.flatMap { id in mine.firstIndex { $0.row.id == id } } }
     private var shownNow: [UUID] { displayed.map { [$0] } ?? posted.filter { timers[$0]?.presentedAt != nil }.map { $0 } }
     private func see(_ id: UUID) {
         guard let timer = timers[id], timer.seenAt == nil else { return }
         timers[id]!.seenAt = clock
+        if let i = owner(of: id) { mine[i].last?.usesDay = .must }
         tally.alerts += 1
         tell("  the alert of \(timer.title) shows")
     }
@@ -798,6 +847,7 @@ private struct Plan {
         carried.removeAll { $0.event == event }
         if !event.isApp { handledAt.append((event, clock)) }
 
+        markDue()
         startedNow = []
         let expected = mine.map { expectation(for: $0, event) }
         let old = Dictionary(timers.filter { $0.value.owner != nil }.map { ($0.value.owner!, $0.key) }, uniquingKeysWith: { a, _ in a })
@@ -821,9 +871,9 @@ private struct Plan {
                 end(before)
             }
             let day = self.day(of: wall)
-            mine[i].last = (wall, day, row.frequency == .oncePerDay)
+            mine[i].last = (wall, day, .no)
             mine[i].days.insert(day)
-            timers[start.id] = Running(title: row.title, due: start.due, owner: row.id, startedAt: clock, isDue: start.due <= wall + 0.001, dueSince: uptime)
+            timers[start.id] = Running(title: row.title, due: start.due, owner: row.id, startedAt: clock, isDue: start.due <= wall + 0.001, dueSince: uptime, automatic: true)
             tell("  \(row.title) starts, due \(row.delay == 0 ? "now" : "in \(length(Double(row.delay) * 60))")")
         }
         refresh()
@@ -842,13 +892,16 @@ private struct Plan {
         guard mine.row.isOn, mine.row.trigger.event == event else { return (.no, "started without its event") }
         let old = timers.values.first { $0.owner == mine.row.id }
         if let old, !old.isDue && old.due > wall { return (.no, "started while still counting") }
-        if mine.row.frequency == .oncePerDay {
-            let today = day(of: wall), used = mine.days.contains(today)
-            if let last = mine.last, day(of: last.at) == today || used {
-                return last.sure && used && day(of: last.at) == today ? (.no, "once a day started again") : (.may, "")
+        if mine.row.frequency == .oncePerDay, let last = mine.last {
+            let today = day(of: wall), sameDay = day(of: last.at) == today
+            // After the clock or the zone was changed, two starts can fall on one day either way.
+            guard sameDay == (last.day == today), sameDay || !mine.days.contains(today) else { return (.may, "") }
+            if sameDay {
+                // One whose alert nobody saw makes way. One that ended unseen was ended by hand.
+                if last.usesDay == .must { return (.no, "once a day started again") }
+                if last.usesDay == .may || old == nil { return (.may, "") }
             }
-            if used { return (.may, "") }
-        }
+        } else if mine.row.frequency == .oncePerDay, mine.days.contains(day(of: wall)) { return (.may, "") }
         guard let old else { return (.must, "event started nothing") }
         // Several events for one return must not replace a fresh alert.
         return clock - old.startedAt < 60 ? (.may, "") : (.must, "stale alert kept its place")
@@ -866,6 +919,18 @@ private struct Plan {
             if row.title != timer.title || abs(row.dueAt.timeIntervalSince1970 - timer.due) > 0.001 {
                 return fail("timer changed", "\(timer.title) should be due \(length(timer.due - wall)) from now, not \(row.title) \(length(row.dueAt.timeIntervalSince1970 - wall))")
             }
+        }
+        for row in timeline.running {
+            let owner = owner(of: row.id), found = reminders.reminder(startedBy: row.id)
+            if found?.id != owner.map({ mine[$0].row.id }) { return fail("timer without its reminder", "\(row.title) isn't known as started by its reminder") }
+            if let found {
+                let status = reminders.status(of: found, now: date), isDue = timers[row.id]!.isDue || timers[row.id]!.due <= wall
+                if status != (isDue ? .waiting(since: row.dueAt) : .counting(until: row.dueAt)) { return fail("wrong status", "\(row.title) says \(status)") }
+            }
+        }
+        let cancellable = timeline.running.filter { !$0.alerted }
+        if timeline.lastCancellableReminder != (cancellable.last { timers[$0.id]!.automatic == false } ?? cancellable.last) {
+            return fail("wrong last reminder", "Cancel Last Reminder would take \(timeline.lastCancellableReminder?.title ?? "none")")
         }
         if timeline.running.count != timers.count { return fail("timer lost", "\(timers.count) timers should run, \(timeline.running.count) do") }
         if timeline.history.count != ended.count || !timeline.history.allSatisfy({ ended.contains($0.id) }) { return fail("history changed", "\(ended.count) timers ended, \(timeline.history.count) are in the history") }
