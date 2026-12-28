@@ -1,123 +1,6 @@
 import AppKit
 import AVFoundation
 
-@_silgen_name("TockpinCreateDragAudio") private func makeDragAudio(_ input: UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
-@_silgen_name("TockpinWarmDragAudio") private func warmDragAudio(_ graph: UnsafeMutableRawPointer) -> Bool
-@_silgen_name("TockpinPlayDragAudio") private func playDragAudio(_ graph: UnsafeMutableRawPointer, _ rate: Float) -> Bool
-@_silgen_name("TockpinPauseDragAudio") private func pauseDragAudio(_ graph: UnsafeMutableRawPointer)
-@_silgen_name("TockpinReleaseDragAudio") private func releaseDragAudio(_ graph: UnsafeMutableRawPointer)
-
-private final class NativeDragAudio {
-    let graph: UnsafeMutableRawPointer
-    init?(url: URL) {
-        let value = url.withUnsafeFileSystemRepresentation { path in path.flatMap { makeDragAudio($0) } }
-        guard let value else { return nil }
-        graph = value
-    }
-    func warm() -> Bool { warmDragAudio(graph) }
-    func play(rate: Float) -> Bool { playDragAudio(graph, rate) }
-    func pause() { pauseDragAudio(graph) }
-    deinit { releaseDragAudio(graph) }
-}
-
-/// All access to the native graph and its gesture state happens on this queue.
-private final class DragAudioSession: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.amrrady.tockpin.drag-audio", qos: .userInteractive)
-    private var samples: [URL] = []
-    private var graph: NativeDragAudio?
-    private var attempted = false
-    private var reportedFailure = false
-    private var generation = 0
-    private var active = false
-    private var gate = DragCueGate()
-
-    func configure(_ samples: [URL]) {
-        queue.async {
-            self.generation &+= 1
-            self.active = false
-            self.graph = nil
-            self.samples = samples
-            self.attempted = false
-            self.reportedFailure = false
-            self.gate = DragCueGate()
-        }
-    }
-
-    func begin(audible: Bool) {
-        queue.async {
-            self.generation &+= 1
-            self.active = true
-            self.gate = DragCueGate()
-            if audible { _ = self.nativePath() }
-        }
-    }
-
-    func end() {
-        queue.async {
-            guard self.active else { return }
-            self.active = false
-            self.pauseAfterTail()
-        }
-    }
-
-    func detent(_ step: Int, onPlayed: @escaping @Sendable () -> Void) {
-        queue.async {
-            guard self.active else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            guard self.gate.allows(step: step, at: now), self.play(step) else { return }
-            self.gate.didPlay(step: step, at: now)
-            onPlayed()
-        }
-    }
-
-    func preview() {
-        queue.async {
-            self.generation &+= 1
-            _ = self.play(20)
-            if !self.active { self.pauseAfterTail() }
-        }
-    }
-
-    /// Synchronous only for the separate diagnostic, never for a UI gesture.
-    func verifyPlayback() -> Bool {
-        queue.sync {
-            guard let graph = nativePath(), graph.warm() else { return false }
-            return graph.play(rate: DragCueProfile(step: 20).rate)
-        }
-    }
-
-    private func nativePath() -> NativeDragAudio? {
-        if !attempted {
-            attempted = true
-            for sample in samples {
-                if let candidate = NativeDragAudio(url: sample) { graph = candidate; break }
-            }
-        }
-        return graph
-    }
-
-    private func play(_ step: Int) -> Bool {
-        guard nativePath()?.play(rate: DragCueProfile(step: step).rate) == true else {
-            if !reportedFailure {
-                NSLog("Tockpin: could not play the configured drag sample with its native graph.")
-                reportedFailure = true
-            }
-            return false
-        }
-        reportedFailure = false
-        return true
-    }
-
-    private func pauseAfterTail() {
-        guard graph != nil else { return }
-        let released = generation
-        queue.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            guard let self, !self.active, self.generation == released else { return }
-            self.graph?.pause()
-        }
-    }
-}
-
 @MainActor final class CuePlayer {
     enum Cue: Hashable { case dragTick, task, reminder }
     enum FocusTrack: String, CaseIterable {
@@ -125,31 +8,23 @@ private final class DragAudioSession: @unchecked Sendable {
         var file: String? {
             switch self {
             case .off: return nil
-            case .binaural: return "binaural.m4a"
-            case .heartbeat: return "heart_beat.m4a"
-            case .relax: return "relax_music.m4a"
-            case .ticking: return "ticking.m4a"
+            case .binaural: return "focus-binaural"
+            case .heartbeat: return "focus-heartbeat"
+            case .relax: return "focus-relax"
+            case .ticking: return "focus-ticking"
             }
         }
     }
-    private var directory: URL?
-    private var stockDirectory: URL?
+    private var folder: URL?
     private var hasNativeDetent = false
-    private var useBuiltInOnly = false
 
     nonisolated static var bundledSounds: URL? {
         Bundle.main.resourceURL?.appendingPathComponent("SoundPack", isDirectory: true)
     }
-    private static let builtInNames = [
-        "drag-sound.aiff": "detent.wav", "Pong.aiff": "reminder.wav", "notification.mp3": "notification.wav",
-        "Funky.m4a": "task.wav", "binaural.m4a": "focus-binaural.wav", "heart_beat.m4a": "focus-heartbeat.wav",
-        "relax_music.m4a": "focus-relax.wav", "ticking.m4a": "focus-ticking.wav"
-    ]
 
-    private func candidates(_ file: String, fallback: String? = nil) -> [URL] {
-        let user = useBuiltInOnly ? nil : directory?.appendingPathComponent(file)
-        let builtIn = (fallback ?? Self.builtInNames[file]).flatMap { stockDirectory?.appendingPathComponent($0) }
-        return [user, builtIn].compactMap { $0 }.filter { FileManager.default.isReadableFile(atPath: $0.path) }
+    private func sound(_ name: String) -> URL? {
+        folder.map { $0.appendingPathComponent(name + ".wav") }
+            .flatMap { FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil }
     }
 
     private var lastLoop: FocusTrack = .off
@@ -158,23 +33,22 @@ private final class DragAudioSession: @unchecked Sendable {
     private var useAlternate = false
     private var sounds: [Cue: NSSound] = [:]
     private var gate = DragCueGate()
-    private var stretchCollapseSounds: [(url: URL, voice: NSSound?)] = []
-    private var stretchCollapseFallback: AVAudioPlayer?
+    private var releaseVoice: NSSound?
+    private var releasePlayer: AVAudioPlayer?
     private let nativeDrag = DragAudioSession()
     private var tickVoices: [Int: [NSSound]] = [:]
 
-    func configure(directory: URL?, stock: URL? = CuePlayer.bundledSounds, builtInOnly: Bool = false) {
-        self.directory = directory
-        self.stockDirectory = stock
-        self.useBuiltInOnly = builtInOnly
-        stretchCollapseSounds.forEach { $0.voice?.stop() }
-        stretchCollapseFallback?.stop()
-        stretchCollapseFallback = nil
-        stretchCollapseSounds = candidates("Pong.aiff", fallback: "release.wav").map {
-            ($0, NSSound(contentsOf: $0, byReference: false))
-        }
-        let detent = candidates("drag-sound.aiff")
-        hasNativeDetent = !detent.isEmpty
+    /// Tockpin plays only the sounds it ships with, so the directory is ignored.
+    func configure(directory: URL?) { load(Self.bundledSounds) }
+
+    func load(_ folder: URL?) {
+        self.folder = folder
+        releaseVoice?.stop()
+        releasePlayer?.stop()
+        releasePlayer = nil
+        releaseVoice = voice("release")
+        let detent = sound("detent")
+        hasNativeDetent = detent != nil
         nativeDrag.configure(detent)
         gate = DragCueGate()
         sounds.values.forEach { $0.stop() }
@@ -183,21 +57,13 @@ private final class DragAudioSession: @unchecked Sendable {
         loopFades.values.forEach { $0.invalidate() }; loopFades.removeAll()
         loop?.stop(); loop = nil; lastLoop = .off
     }
-    private func fileSound(_ file: String, fallback: String? = nil) -> NSSound? {
-        for url in candidates(file, fallback: fallback) {
-            if let sound = NSSound(contentsOf: url, byReference: false) { return sound }
-        }
-        return nil
+    private func voice(_ name: String) -> NSSound? {
+        sound(name).flatMap { NSSound(contentsOf: $0, byReference: false) }
     }
-    func verifyLocalSounds() -> Bool {
-        let names = ["drag-sound.aiff", "Pong.aiff", "Funky.m4a", "notification.mp3"] +
-            FocusTrack.allCases.compactMap(\.file)
-        guard let stepSample = candidates("drag-sound.aiff").lazy.compactMap({ try? StepSample(file: $0) }).first else { return false }
-        let bass = stepSample.render(DragCueProfile(step: 2))
-        let bright = stepSample.render(DragCueProfile(step: 99))
-        guard bass != bright, let a = NSSound(data: bass), let b = NSSound(data: bright),
-              a.duration > b.duration, b.duration > 0.020 else { return false }
-        return names.allSatisfy { fileSound($0).map { $0.duration > 0 } ?? false }
+    /// Names of the sounds that are missing or can't be decoded.
+    func unplayableSounds() -> [String] {
+        let names = ["detent", "release", "reminder", "notification", "task"] + FocusTrack.allCases.compactMap(\.file)
+        return names.filter { (voice($0)?.duration ?? 0) <= 0 }
     }
     func selectAlternateAlert(_ alternate: Bool) {
         guard useAlternate != alternate else { return }
@@ -224,7 +90,7 @@ private final class DragAudioSession: @unchecked Sendable {
         lastLoop = track
         if let old = loop { fade(old, to: 0, stop: true) }
         loop = nil
-        guard let file = track.file, let sound = fileSound(file) else { return }
+        guard let file = track.file, let sound = voice(file) else { return }
         sound.loops = true
         sound.volume = 0
         if sound.play() {
@@ -257,19 +123,16 @@ private final class DragAudioSession: @unchecked Sendable {
     /// The release cue is distinct from the variable-rate detent and the alarm voice.
     @discardableResult
     func playStretchCollapse() -> Bool {
-        stretchCollapseFallback?.stop()
-        stretchCollapseFallback = nil
-        for (url, voice) in stretchCollapseSounds {
-            if let voice {
-                if voice.isPlaying { voice.stop() }
-                if voice.play() { return true }
-            }
-            // Retry the exact same asset with an independent decoder/output path
-            // before falling back to the built-in release sound.
-            if let player = try? AVAudioPlayer(contentsOf: url), player.play() {
-                stretchCollapseFallback = player
-                return true
-            }
+        releasePlayer?.stop()
+        releasePlayer = nil
+        if let releaseVoice {
+            if releaseVoice.isPlaying { releaseVoice.stop() }
+            if releaseVoice.play() { return true }
+        }
+        // Retry the same sound with an independent decoder and output path.
+        if let url = sound("release"), let player = try? AVAudioPlayer(contentsOf: url), player.play() {
+            releasePlayer = player
+            return true
         }
         NSLog("Tockpin: release cue could not start on the current audio output.")
         return false
@@ -283,7 +146,7 @@ private final class DragAudioSession: @unchecked Sendable {
     func verifyNativePlayback() -> Bool { nativeDrag.verifyPlayback() }
 
     private func playStandaloneStep(_ step: Int) -> Bool {
-        // Builds without a reference pack keep their own original click.
+        // Without the bundled click, play a synthesized one.
         let variant = min(3, max(0, (step - 1) / 25))
         let voices = tickVoices[variant] ?? []
         if let voice = voices.first(where: { !$0.isPlaying }) { return voice.play() }
@@ -294,15 +157,15 @@ private final class DragAudioSession: @unchecked Sendable {
 
     func play(_ cue: Cue, step: Int = 1) {
         if cue == .dragTick { playDetent(step: step, audible: true); return }
-        let name = cue == .task ? "Funky.m4a" : (useAlternate ? "notification.mp3" : "Pong.aiff")
-        let sound = sounds[cue] ?? fileSound(name) ?? NSSound(data: Self.render(cue))
+        let name = cue == .task ? "task" : (useAlternate ? "notification" : "reminder")
+        let sound = sounds[cue] ?? voice(name) ?? NSSound(data: Self.render(cue))
         guard let sound else { return }
         sounds[cue] = sound
         if sound.isPlaying { sound.stop() }
         sound.play()
     }
 
-    // Original synthesized cues; no samples from the reference application.
+    /// Synthesized stand-ins for a cue whose bundled sound can't be read.
     static func render(_ cue: Cue, variant: Int = 0) -> Data {
         let rate = 32_000
         let duration: Double
@@ -347,62 +210,6 @@ private final class DragAudioSession: @unchecked Sendable {
                     + pluck(t - 0.480, 402, 0.15, 0.092, attack: 0.012, partial: 0.26)
             }
             number(Int16(clamping: Int(sample * 32_767)))
-        }
-        return out
-    }
-}
-
-
-/// Offline varispeed and filters avoid opening an audio device until a click plays.
-private struct StepSample {
-    let source: [[Float]]
-    let rate: Int
-    init(file: URL) throws {
-        let audio = try AVAudioFile(forReading: file, commonFormat: .pcmFormatFloat32, interleaved: false)
-        guard audio.length > 1, audio.length < 480_000,
-              let pcm = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        try audio.read(into: pcm)
-        guard let data = pcm.floatChannelData, pcm.frameLength > 1 else { throw CocoaError(.fileReadCorruptFile) }
-        rate = Int(pcm.format.sampleRate)
-        source = (0..<min(2, Int(pcm.format.channelCount))).map { channel in
-            Array(UnsafeBufferPointer(start: data[channel], count: Int(pcm.frameLength)))
-        }
-    }
-
-    func render(_ profile: DragCueProfile) -> Data {
-        guard let first = source.first else { return Data() }
-        let count = max(1, Int(Double(first.count - 1) / Double(profile.rate)))
-        let channels = source.count
-        var out = Data()
-        func tag(_ value: String) { out.append(contentsOf: value.utf8) }
-        func little<T: FixedWidthInteger>(_ value: T) {
-            var v = value.littleEndian
-            withUnsafeBytes(of: &v) { out.append(contentsOf: $0) }
-        }
-        let bytes = count * channels * 2
-        tag("RIFF"); little(UInt32(36 + bytes)); tag("WAVE"); tag("fmt ")
-        little(UInt32(16)); little(UInt16(1)); little(UInt16(channels)); little(UInt32(rate))
-        little(UInt32(rate * channels * 2)); little(UInt16(channels * 2)); little(UInt16(16))
-        tag("data"); little(UInt32(bytes))
-        let low = Float(1 - exp(-2 * Double.pi * DragCueProfile.cutoff / Double(rate)))
-        let high = Float(exp(-2 * Double.pi * DragCueProfile.cutoff / Double(rate)))
-        var lowMemory = Array(repeating: Float.zero, count: channels)
-        var highMemory = lowMemory, lastLow = lowMemory
-        for frame in 0..<count {
-            let index = Float(frame) * profile.rate
-            let i = min(first.count - 2, Int(index))
-            let blend = index - Float(i)
-            let edge = min(1, Float(frame) / 12, Float(count - frame - 1) / 25)
-            for channel in source.indices {
-                let input = source[channel][i] * (1 - blend) + source[channel][i + 1] * blend
-                lowMemory[channel] += low * (input - lowMemory[channel])
-                highMemory[channel] = high * (highMemory[channel] + lowMemory[channel] - lastLow[channel])
-                lastLow[channel] = lowMemory[channel]
-                let value = min(1, max(-1, highMemory[channel] * edge * DragCueProfile.mixerGain))
-                little(Int16((value * 32_767).rounded()))
-            }
         }
         return out
     }

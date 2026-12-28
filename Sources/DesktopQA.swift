@@ -32,9 +32,12 @@ extension Desktop {
                 focusComposerText()
                 s.draftTitle = "Call the landlord"
                 s.draftTime = scene == "invalid" ? "0" : "25"
-                s.invalidTime = scene == "invalid"
+                // Changing the time clears the hint, so set it once that has settled.
+                if scene == "invalid" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.s.invalidTime = true } }
                 adjustComposerWidth()
             }
+        case "timers", "timer-menu", "late", "save-failed":
+            showWidgetFixture(scene)
         case "alert", "alert-task":
             s.create("Take the bread out of the oven", due: Date().addingTimeInterval(-1),
                      kind: scene == "alert" ? .reminder : .task)
@@ -541,6 +544,7 @@ extension Desktop {
             check(!s.showsTaskCard(task) && !s.entryWidths.contains(s.taskCardWidth(task)),
                   "disabled full task name returns to the compact timer rings")
         } else { check(false, "inline task fixture") }
+        checkWidget { check($0, $1) }
         try? FileManager.default.removeItem(at: s.url.deletingLastPathComponent())
         check(Glyph.allCases.allSatisfy(\.hasAsset), "all Hugeicons Stroke Rounded glyphs load from the bundle")
         let soft = CuePlayer.render(.dragTick, variant: 0)

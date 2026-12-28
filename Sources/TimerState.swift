@@ -8,7 +8,7 @@ import UserNotifications
 enum ComposerField: Equatable { case title, duration }
 
 @MainActor final class TimerState: ObservableObject {
-    @Published var timeline: Timeline { didSet { widgetRings = Self.rings(timeline) } }
+    @Published var timeline: Timeline { didSet { readRings() } }
     @Published var now = Date()
     @Published var error: String?
     @Published var mode: Kind
@@ -65,8 +65,12 @@ enum ComposerField: Equatable { case title, duration }
     /// Read many times per frame, so it is worked out when the timers change.
     private(set) var widgetRings: [Entry] = []
     var activeWidgetRings: [Entry] { widgetRings }
-    private static func rings(_ timeline: Timeline) -> [Entry] {
-        Array(timeline.active.filter { !$0.alerted || $0.kind == .task }.prefix(5))
+    /// Timers beyond the five rings, shown as "+N" at the end of the tray.
+    private(set) var widgetOverflow = 0
+    private func readRings() {
+        let entries = timeline.active.filter { !$0.alerted || $0.kind == .task }
+        widgetRings = Array(entries.prefix(5))
+        widgetOverflow = max(0, entries.count - 5)
     }
     private struct Label: Hashable { let text: String, size: CGFloat, weight: CGFloat, digits: Bool }
     private var labelWidths: [Label: CGFloat] = [:]
@@ -99,6 +103,7 @@ enum ComposerField: Equatable { case title, duration }
     var entryWidths: [CGFloat] {
         let expanded = expandedTask
         return widgetRings.map { $0.id == expanded ? taskCardWidth($0) : QuickGeometry.ring }
+            + (widgetOverflow > 0 ? [QuickGeometry.ring] : [])
     }
     var showsEntryControl: Bool { composerOpen || widgetRings.isEmpty || showingSavedPreview }
     var widgetWidth: CGFloat {
@@ -192,7 +197,7 @@ enum ComposerField: Equatable { case title, duration }
         fastReminderMinutes = FastReminderPresets.restore(prefs.array(forKey: "fastReminderMinutes") as? [Int])
         do { timeline = try store.load() }
         catch { timeline = Timeline(); canWrite = false; self.error = "Could not read timer history. The original file was kept." }
-        widgetRings = Self.rings(timeline)
+        readRings()
     }
     func setFastReminderMinutes(_ minutes: Int, index: Int) {
         guard fastReminderMinutes.indices.contains(index), FastReminderPresets.isValid(minutes),

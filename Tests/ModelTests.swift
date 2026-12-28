@@ -42,7 +42,7 @@ import CoreGraphics
               "task completion tone follows the separate setting")
         check(TransientSavePreview.visibleTime == 0.6 &&
               TransientSavePreview.shouldDismiss(visible: true, pinned: false, editorOpen: false, menuOpen: false),
-              "transient save confirmation hides after the measured hold")
+              "transient save confirmation hides after a short hold")
         for flags in 0..<32 {
             let ready = TransientSavePreview.mayPreviewShortcut(
                 visible: flags & 1 != 0, pinned: flags & 2 != 0, editorOpen: flags & 4 != 0,
@@ -142,9 +142,9 @@ import CoreGraphics
         let openingPeak = EntryMotion.statusOpenPose(CGFloat(0.20 / EntryMotion.statusOpenDuration), part: .shell)
         let openSettled = EntryMotion.statusOpenPose(1, part: .shell)
         check(openingShell.width == 0.22 && openingShell.alpha > 0 && openingText.alpha == 0 && openingClose.alpha == 0,
-              "recorded menu-bar open reveals the small bare shell before its text and close button")
+              "menu-bar open reveals the small bare shell before its text and close button")
         check(openingPeak.width > 1.08 && openSettled.width == 1 && openSettled.x == 0,
-              "recorded opening overshoots slightly before settling at the unscaled layout")
+              "menu-bar opening overshoots slightly before settling at the unscaled layout")
         let openPose = EntryMotion.statusExitPose(0, control: false)
         let middleShell = EntryMotion.statusExitPose(0.45, control: false)
         let middleClose = EntryMotion.statusExitPose(0.45, control: true)
@@ -170,8 +170,7 @@ import CoreGraphics
         check(!engaged.mayIdleHide, "drag and title focus postpone idle hiding")
         check(abs(DragCueProfile(step: 2).rate - 0.9030612) < 0.00001 &&
               abs(DragCueProfile(step: 50).rate - 1.05) < 0.00001 &&
-              abs(DragCueProfile(step: 99).rate - 1.2) < 0.00001, "detent pitch follows the original formula")
-        check(DragCueProfile.cutoff == 200 && DragCueProfile.mixerGain == 2, "original EQ and mixer parameters")
+              abs(DragCueProfile(step: 99).rate - 1.2) < 0.00001, "detent pitch rises with the duration")
         let screen = CGRect(x: -1500, y: 20, width: 1440, height: 900)
         let widget = CGSize(width: 210, height: 86)
         let anchor = CGPoint(x: 0.4, y: 0.9)
@@ -283,5 +282,6 @@ import CoreGraphics
         check(cleaning.history.isEmpty && cleaning.active == [live], "clear history preserves active timers")
         try runAlertTests()
         try runStoreTests()
+        try runWidgetTests()
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create Tockpin's original pack using synthesis only; no recorded inputs."""
+"""Synthesize every sound Tockpin plays; no recorded inputs."""
 from array import array
 from math import exp, pi, sin
 from pathlib import Path
