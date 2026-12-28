@@ -30,7 +30,7 @@ final class KeyPanel: NSPanel {
     lazy var position = WidgetPosition(state: s, panel: widget, remembers: !testing)
     lazy var alerts = AlertOverlays(state: s, testing: testing)
     var regularAlerts: RegularAlerts?
-    private lazy var appWindows = AppWindows(app: self, state: s, remembersFrames: !testing)
+    lazy var appWindows = AppWindows(app: self, state: s, remembersFrames: !testing)
     private lazy var shortcuts = ShortcutCenter(state: s) { [weak self] id in self?.shortcutPressed(id) }
     private var observers: [Any] = []
     private var tickClock: Timer?
