@@ -1,0 +1,20 @@
+#!/bin/zsh
+# Opens each screen of build/Tockpin.app with sample data and captures the display.
+# usage: Tools/Screenshots.sh build/shots
+set -u
+cd "${0:A:h}/.."
+out=${1:?usage: Tools/Screenshots.sh build/shots}
+mkdir -p "$out"
+shoot() {
+  local name=$1; shift
+  build/Tockpin.app/Contents/MacOS/Tockpin --visual-fixture "$@" & local pid=$!
+  sleep 4
+  screencapture -x "$out/$name.png" || echo "::warning::Couldn't capture $name"
+  kill $pid 2>/dev/null; wait $pid 2>/dev/null
+}
+for scene in widget composer drag editor invalid alert alert-task history upcoming welcome; do shoot "$scene" --scene=$scene; done
+for scene in widget history; do shoot "$scene-dark" --scene=$scene --dark; done
+tabs=(general widget notifications focus assistants shortcuts about)
+for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
+shoot settings-widget-dark --settings-tab=1 --dark
+ls "$out"

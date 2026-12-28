@@ -7,21 +7,54 @@ import UserNotifications
 
 // In-app QA: visual fixture, motion smoke and UI smoke checks, run by launch flags.
 extension Desktop {
+    /// `--visual-fixture --scene=NAME [--dark] [--settings-tab=N]` opens one screen with sample data, for screenshots.
     func showVisualFixture() {
+        func argument(_ name: String) -> String? {
+            CommandLine.arguments.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) }
+        }
+        NSApp.appearance = NSAppearance(named: CommandLine.arguments.contains("--dark") ? .darkAqua : .aqua)
         s.focusMode = true
         s.fullTaskText = true
         s.animateWidget = true
+        s.pinWidget = false
         s.mode = .reminder
-        s.create("Example reminder", due: Date().addingTimeInterval(241))
-        s.mode = .task
-        s.create("Review draft", due: Date().addingTimeInterval(1081))
-        s.mode = .reminder
-        setWidget(true)
-        // `--settings-tab=N` also opens Settings on that tab, for screenshots of a settings page.
-        if let flag = CommandLine.arguments.first(where: { $0.hasPrefix("--settings-tab=") }),
-           let tab = Int(flag.dropFirst("--settings-tab=".count)) {
-            s.settingsTab = tab
+        let scene = argument("scene") ?? (argument("settings-tab") == nil ? "widget" : "settings")
+        switch scene {
+        case "welcome":
+            showWelcome()
+        case "composer", "drag", "editor", "invalid":
+            showComposer(editing: false)
+            if scene == "drag" {
+                s.scrub = DurationScrub(startX: 0, startY: 0, startMinutes: 1)
+                s.scrubProgress = 45; s.draftMinutes = 45; s.draftTime = "45"
+                adjustComposerWidth()
+            } else if scene != "composer" {
+                focusComposerText()
+                s.draftTitle = "Call the landlord"
+                s.draftTime = scene == "invalid" ? "0" : "25"
+                s.invalidTime = scene == "invalid"
+                adjustComposerWidth()
+            }
+        case "alert", "alert-task":
+            s.create("Take the bread out of the oven", due: Date().addingTimeInterval(-1),
+                     kind: scene == "alert" ? .reminder : .task)
+            s.tick()
+        case "history", "upcoming":
+            let samples: [(String, Kind, Bool)] = [("Call the landlord", .reminder, false), ("Review the draft", .task, false),
+                                                    ("Stretch", .reminder, true), ("Reply to Sara", .reminder, false)]
+            for (title, kind, cancelled) in samples {
+                s.create(title, due: Date().addingTimeInterval(900), kind: kind)
+                if scene == "history", let row = s.timeline.active.first { s.finish(row, cancel: cancelled) }
+            }
+            history()
+            s.showHistory = scene == "history"
+        case "settings":
+            s.settingsTab = argument("settings-tab").flatMap { Int($0) } ?? 0
             settings()
+        default:
+            s.create("Example reminder", due: Date().addingTimeInterval(241), kind: .reminder)
+            s.create("Review draft", due: Date().addingTimeInterval(1081), kind: .task)
+            setWidget(true)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
             try? FileManager.default.removeItem(at: self.s.url.deletingLastPathComponent())
