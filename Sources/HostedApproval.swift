@@ -78,6 +78,8 @@ struct HostedApprovalView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 11))
+            Text("Approve only if you just added Tockpin in \(consent.client) yourself.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
             Text("No Tockpin account required. Your timer history stays on this Mac.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)

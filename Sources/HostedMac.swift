@@ -198,7 +198,8 @@ private func hostedSecret() throws -> String {
                 if self.attempt == attempt, present != nil { endRequest(.failed(.expired)) }
                 return
             }
-            try? await Task.sleep(for:.seconds(3))
+            // Most people approve within a minute. After that, ask less often.
+            try? await Task.sleep(for:.seconds(deadline.timeIntervalSinceNow > 540 ? 3 : 5))
         }
         if self.attempt == attempt { endRequest(.failed(.expired)) }
     }
