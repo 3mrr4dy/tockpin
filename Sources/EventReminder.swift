@@ -194,10 +194,10 @@ extension EventReminder.Hours {
     private static func text(_ minute: Int, _ locale: Locale) -> String {
         // Any day will do, in a time zone without changes.
         let time = Date(timeIntervalSinceReferenceDate: Double(minute) * 60)
-        let hour = time.formatted(Date.FormatStyle(locale: locale, timeZone: .gmt).hour())
+        let whole = time.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: .gmt))
         // "9 AM" is enough, but a bare "09" isn't.
-        if minute % 60 == 0 && hour.contains(where: \.isLetter) { return hour }
-        return time.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: .gmt))
+        guard minute % 60 == 0 && whole.contains(where: \.isLetter) else { return whole }
+        return time.formatted(Date.FormatStyle(locale: locale, timeZone: .gmt).hour())
     }
 }
 
