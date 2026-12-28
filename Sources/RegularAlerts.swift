@@ -7,26 +7,34 @@ import Foundation
     private var log: DeliveryLog
     private var deliveries: [UUID: Task<Void, Never>] = [:]
     private var reportedFailure: String?
+    private static let postedKey = "postedAlerts"
 
-    /// Create it before the first tick, see DeliveryLog.
     init(state: TimerState, service: NotificationService) {
         s = state
         self.service = service
-        log = DeliveryLog(pending: state.timeline.pending, fullScreen: state.fullScreen)
+        let posted = (state.prefs.stringArray(forKey: Self.postedKey) ?? []).compactMap(UUID.init(uuidString:))
+        // With full-screen alerts, a relaunch shows again whatever still waits.
+        log = DeliveryLog(posted: state.fullScreen ? [] : Set(posted))
+        rememberPosted()
     }
 
     /// Whether this due timer has to be shown full screen.
     func needsFullScreen(_ id: UUID) -> Bool { s.fullScreen ? !log.covers(id) : log.failed(id) }
 
-    func refresh(_ pending: [Entry]) {
+    private func rememberPosted() { s.prefs.set(log.posted.map(\.uuidString), forKey: Self.postedKey) }
+
+    /// `seen` timers already had their full-screen alert and are not announced again.
+    func refresh(_ pending: [Entry], seen: Set<UUID> = []) {
         // Prune only timers that ended or were rescheduled. Previously posted alerts can
         // remain in Notification Center when the presentation mode changes.
-        for id in log.prune(keeping: pending) {
+        let ended = log.prune(keeping: pending)
+        for id in ended {
             deliveries.removeValue(forKey: id)?.cancel()
             service.remove(id)
         }
+        if !ended.isEmpty { rememberPosted() }
         guard !s.fullScreen else { return }
-        for row in pending where log.begin(row.id) {
+        for row in pending where !seen.contains(row.id) && log.begin(row.id) {
             deliveries[row.id] = Task { @MainActor [weak self] in await self?.deliver(row) }
         }
     }
@@ -41,6 +49,7 @@ import Foundation
                 return
             }
             log.finish(row.id, posted: true)
+            rememberPosted()
             if reportedFailure != nil && s.error == reportedFailure { s.error = nil }
             reportedFailure = nil
         } catch {

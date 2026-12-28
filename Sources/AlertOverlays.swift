@@ -8,6 +8,11 @@ import AppKit
     private(set) var displayed: UUID?
     private(set) var previewing = false
     private var closing: Task<Void, Never>?
+    enum Away { case locked, displaysAsleep, otherUser }
+    /// Why nobody can see an alert now. It then waits instead of closing by itself.
+    private var away = Set<Away>()
+    private var menuOpen = false
+    private var shown: Entry?
     private var previewClock: Timer?
     /// The countdown ended with no answer.
     var onTimeout: (Entry) -> Void = { _ in }
@@ -24,20 +29,34 @@ import AppKit
 
     func show(_ row: Entry, animated: Bool) {
         displayed = row.id
+        shown = row
+        menuOpen = false
+        present(row, animated: animated)
         startCountdown()
         scheduleClose(row)
-        present(row, animated: animated)
+    }
+
+    func setAway(_ reason: Away, _ on: Bool) {
+        let before = away.isEmpty
+        if on { away.insert(reason) } else { away.remove(reason) }
+        guard away.isEmpty != before, let row = shown, displayed == row.id else { return }
+        if before { s.alertClock.pause(at: Date()) }
+        else if !menuOpen { startCountdown() }
+        scheduleClose(row)
     }
 
     func menuChanged(_ open: Bool, for row: Entry) {
         guard displayed == row.id else { return }
+        menuOpen = open
         if open { s.alertClock.pause(at: Date()) }
-        else { s.alertClock.resume(at: Date()) }
+        else if away.isEmpty { s.alertClock.resume(at: Date()) }
         scheduleClose(row)
     }
 
     private func startCountdown() {
-        s.alertClock = AlertCountdown(deadline: s.autoClose ? Date().addingTimeInterval(AlertCountdown.duration) : nil)
+        // Without a panel (no display connected) or a viewer there is nothing to count down.
+        let counts = s.autoClose && away.isEmpty && !panels.isEmpty
+        s.alertClock = AlertCountdown(deadline: counts ? Date().addingTimeInterval(AlertCountdown.duration) : nil)
     }
 
     private func scheduleClose(_ row: Entry) {
@@ -53,9 +72,9 @@ import AppKit
 
     func beginPreview(animated: Bool) {
         previewing = true
-        startCountdown()
         present(Entry(title: "This is a test notification from Tockpin", kind: .reminder, dueAt: Date(), alerted: true),
                 animated: animated)
+        startCountdown()
         let clock = Timer(timeInterval: s.autoClose ? AlertCountdown.duration : 12, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.onPreviewDismissed() }
         }
@@ -79,7 +98,7 @@ import AppKit
         let retiring = panels
         retiring.forEach { ($0.contentView as? AlertSurface)?.cancelReveal() }
         panels.removeAll()
-        displayed = nil
+        displayed = nil; shown = nil
         s.alertClock = AlertCountdown()
         guard animated else {
             retiring.forEach { $0.orderOut(nil); $0.close() }

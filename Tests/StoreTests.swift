@@ -162,8 +162,9 @@ func runStoreTests() throws {
         try setWritable(store, true)
         check(failed && (try! Data(contentsOf: store.historyURL)) == lines && (try! reopened(store)).running.map(\.id) == [a.id],
               "a refused finish leaves the timer running after a restart")
-        t.finish(a.id, now: now + 61); try store.save(&t)
-        check(try! reopened(store).history == t.history, "saving works again afterwards")
+        _ = refused.add("C", .task, due: now + 90, now: now + 62)
+        try store.save(&refused)
+        check(try! reopened(store).rows == refused.rows, "a finish the disk refused is written with the next change")
     }
 
     // Remote commands
@@ -194,6 +195,20 @@ func runStoreTests() throws {
     check(["1000", "25h", "24h 1m", "0m", "0h", "h", "1.5", "5m 1h", "1h 2h", "1h 5 9s", "15 30s", "13pm", ""].allSatisfy {
         Due.resolve($0, now: morning, calendar: cal) == .invalid
     }, "amounts out of range or out of order are refused")
+    var egypt = Calendar(identifier: .gregorian)
+    egypt.timeZone = TimeZone(identifier: "Africa/Cairo")!
+    func cairo(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+        egypt.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+    }
+    // Clocks there skip 0:00 to 1:00 on 24 April, and repeat 23:00 to 24:00 on 29 October.
+    let spring = cairo(4, 24, 1, 30), autumn = cairo(10, 29, 22, 45)
+    check(Due.parse("14:30", now: spring, calendar: egypt) == spring + 13 * 3600 && Due.parse("0:15", now: spring, calendar: egypt) == nil,
+          "clock times on a day without its first hour")
+    check(Due.parse("23:50", now: autumn, calendar: egypt) == autumn + 65 * 60, "a repeated clock time means the first one")
+    check(Due.parse("23:50", now: autumn + 75 * 60, calendar: egypt) == autumn + 125 * 60, "then the second once the first has passed")
+    check(Due.resolve("23:50", now: autumn + 126 * 60, calendar: egypt) == .elapsed, "and neither after both")
+    check(Due.parse("0:15", now: morning - 32_100, calendar: cal) == morning - 31_500 &&
+          Due.resolve("12am", now: morning, calendar: cal) == .elapsed, "times just after midnight belong to today")
     check(["", "1", "999", "9:", "09:3", "09:30", "h", "pm", "2:30 PM"].allSatisfy(Due.allowsPartial), "partial times can be edited")
     check(["abc", "12x", "1000", ":20", "12:300", "9:30:12", "maps", "1..5", "1h 1h", "1h 15m 30s"].allSatisfy { !Due.allowsPartial($0) },
           "unrelated or oversize typing is refused")

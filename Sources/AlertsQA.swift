@@ -9,6 +9,14 @@ private struct BlockedNotifications: NotificationService {
     func remove(_ id: UUID) {}
 }
 
+@MainActor private final class CountingNotifications: NotificationService {
+    private(set) var delivered: [UUID] = []
+    func statusLabel() async -> String { "Permission Granted" }
+    func authorize() async throws {}
+    func deliver(id: UUID, title: String, kind: Kind, sound: AlertSoundChoice, interactive: Bool) async throws { delivered.append(id) }
+    func remove(_ id: UUID) {}
+}
+
 extension Desktop {
     /// Run by runSmoke, with no timers active.
     func runAlertSmoke(_ check: (Bool, String) -> Void) {
@@ -45,7 +53,46 @@ extension Desktop {
         history()
         check(titles(statusMenu()) == usual, "opening History clears the missed list")
         windows["History"]?.close()
+        s.create("QA seen", due: Date().addingTimeInterval(-1), kind: .task)
         regularAlerts = nil
         s.fullScreen = true
+        s.tick()
+        if let task = s.timeline.pending.first {
+            let countdown = s.autoClose
+            s.autoClose = true
+            alerts.clear(); refresh()
+            check(displayed == task.id && s.alertClock.deadline != nil, "an alert counts down while it can be seen")
+            alerts.setAway(.displaysAsleep, true); alerts.setAway(.locked, true); alerts.setAway(.displaysAsleep, false)
+            check(displayed == task.id && s.alertClock.deadline == nil, "an alert on a locked screen waits")
+            alerts.setAway(.locked, false)
+            check(s.alertClock.deadline.map { $0.timeIntervalSinceNow > AlertCountdown.duration - 1 } == true,
+                  "unlocking gives an alert its full time")
+            s.autoClose = countdown
+            timeoutOverlay(task)
+            let service = CountingNotifications()
+            regularAlerts = RegularAlerts(state: s, service: service)
+            s.fullScreen = false
+            refresh()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            check(service.delivered.isEmpty, "switching to banners does not repeat an alert that was already shown")
+
+            s.fullScreen = true
+            regularAlerts = nil
+            s.extend(task, by: 1)
+            s.create("QA full disk", due: Date().addingTimeInterval(-1), kind: .reminder)
+            s.tick()
+            let folder = s.url.deletingLastPathComponent().path, files = FileManager.default
+            try? files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+            if let row = s.timeline.pending.first { s.finish(row) }
+            check(overlays.isEmpty && s.timeline.pending.isEmpty && s.error != nil, "an alert can be closed when the disk refuses the change")
+            check(!s.create("QA refused", due: Date().addingTimeInterval(60)), "a timer that can't be saved is reported as not started")
+            try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+            s.error = nil
+            s.tick()
+            check((try? Timeline.load(from: s.url))?.rows == s.timeline.rows, "the next tick saves what the disk refused")
+            s.finish(task, cancel: true)
+            s.error = nil
+        }
+        s.prefs.removeObject(forKey: "postedAlerts")
     }
 }
