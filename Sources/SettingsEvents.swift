@@ -36,6 +36,7 @@ import UniformTypeIdentifiers
         case .startsUp: when = .startsUp
         case .wakes: when = .wakes
         case .unlocks: when = .unlocks
+        default: break
         }
         waits = row.delay > 0
         if waits { time = row.delay < 1000 ? String(row.delay) : "\(row.delay / 60)h \(row.delay % 60)m" }
@@ -244,6 +245,7 @@ private struct EventIcon: View {
             case .startsUp: Image(systemName: "power")
             case .wakes: Image(systemName: "sunrise")
             case .unlocks: Image(systemName: "lock.open")
+            default: Image(systemName: "bolt")
             }
         }.font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary).accessibilityHidden(true)
     }

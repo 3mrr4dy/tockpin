@@ -58,7 +58,14 @@ import Foundation
     }
     func delete(_ id: UUID) { write(rows.filter { $0.id != id }) }
 
-    func handle(_ event: MacEvent, at now: Date = Date()) {
+    /// Cancels a timer this started, if it still runs.
+    var cancel: (UUID) -> Void = { _ in }
+
+    /// Shows what this reminder does, right away and without counting as a start.
+    func tryNow(_ id: UUID) {}
+
+    /// `away`: how long the person had been gone, for the events that end an absence. Nil when that isn't known.
+    func handle(_ event: MacEvent, away: TimeInterval? = nil, at now: Date = Date()) {
         var next = rows
         for (i, row) in rows.enumerated() where row.isOn && row.matches(event) && row.mayStart(at: now) {
             if let timer = row.lastTimer, isActive(timer) { continue }
