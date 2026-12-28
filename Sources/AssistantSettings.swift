@@ -60,56 +60,69 @@ private struct HostedCard: View {
     @StateObject private var ui = HostedCardUI()
     @Environment(\.openURL) private var openURL
 
+    private var link: AssistantLink { hosted.link }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if hosted.paired {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
-                        .accessibilityHidden(true)
-                    Text(hosted.status).font(.body.weight(.semibold))
-                    Spacer()
-                    Button("Disconnect") { Task { await hosted.disconnect() } }
-                        .disabled(hosted.waiting)
-                }
-            } else if hosted.waiting, let assistant = hosted.assistant {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(hosted.status).font(.body.weight(.semibold))
-                }
-                Text("The Tockpin link is copied. In \(assistant.title), add a custom connector and paste it. When \(assistant.title) connects, approve the request here.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button(ui.copied ? "Copied" : "Copy Link Again") {
-                        ui.copied = hosted.copyLink()
-                    }
-                    if let destination = assistant.destination {
-                        Button("Open \(assistant.title)") { openURL(destination) }
-                    }
-                    Spacer()
-                    Button("Cancel") { hosted.cancelWaiting() }
-                }
-            } else {
+            if link.phase == .notConnected {
                 Text("No account or server needed.").font(.callout).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 10) {
+                    marker.frame(width: 20).accessibilityHidden(true)
+                    Text(link.headline).font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                }
+                if let detail = link.detail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if link.actions.contains(.connect) {
                 HStack(spacing: 10) {
                     connectButton(.chatGPT)
                     connectButton(.claude)
-                    if hosted.canRestoreSavedLink {
-                        Menu {
-                            Button("Restore previous connection…") { hosted.restore(interactive: true) }
-                        } label: { Image(systemName: "ellipsis").accessibilityLabel("More connection options") }
-                        .menuStyle(.borderlessButton).fixedSize()
-                    }
                 }
-                if !["Not connected", "Ready to connect"].contains(hosted.status) {
-                    Label(hosted.status, systemImage: "exclamationmark.circle")
-                        .font(.callout).foregroundStyle(.secondary)
+            }
+            let others = link.actions.filter { $0 != .connect }
+            if !others.isEmpty {
+                HStack {
+                    ForEach(others, id: \.self) { action in
+                        if action == others.last { Spacer() }
+                        actionButton(action)
+                    }
                 }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
-        .onChange(of: hosted.waiting) { _, _ in ui.copied = false }
+        .onChange(of: link.phase) { _, _ in ui.copied = false }
+    }
+
+    @ViewBuilder private var marker: some View {
+        switch link.phase {
+        case .connected: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
+        case .offline: Image(systemName: "wifi.slash").foregroundStyle(.secondary)
+        case .unconfirmed, .disconnectFailed, .removed, .problem: Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
+        default: ProgressView().controlSize(.small)
+        }
+    }
+
+    @ViewBuilder private func actionButton(_ action: AssistantLink.Action) -> some View {
+        switch action {
+        case .connect: EmptyView()
+        case .restore: Button("Restore Connection") { hosted.restore(interactive: true) }
+        case .dismiss: Button("Dismiss") { hosted.dismiss() }
+        case .copyLink: Button(ui.copied ? "Copied" : "Copy Link Again") { ui.copied = hosted.copyLink() }
+        case .openAssistant:
+            if let assistant = hosted.assistant, let destination = assistant.destination {
+                Button("Open \(assistant.title)") { openURL(destination) }
+            }
+        case .cancel: Button("Cancel") { Task { await hosted.cancel() } }
+        case .checkAgain: Button("Check Again") { hosted.checkAgain() }
+        case .retryNow: Button("Try Now") { hosted.retryNow() }
+        case .disconnect:
+            Button(link.phase == .disconnectFailed ? "Try Again" : "Disconnect") { Task { await hosted.disconnect() } }
+        case .removeHere: Button("Remove from This Mac") { hosted.removeHere() }
+        }
     }
 
     private func connectButton(_ assistant: AssistantClient) -> some View {

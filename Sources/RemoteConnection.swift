@@ -7,9 +7,26 @@ private struct PairedServer: Codable {
     let token: String
 }
 
+enum ServerLink {
+    case notConnected, connecting, connected, reconnecting, offline, removed, pairingFailed, keychainLeft
+
+    var label: String {
+        switch self {
+        case .notConnected: "Not connected"
+        case .connecting: "Connecting…"
+        case .connected: "Connected to server"
+        case .reconnecting: "Can’t reach your server. Trying again…"
+        case .offline: "This Mac is offline. It reconnects by itself."
+        case .removed: "Your server no longer accepts this Mac. Disconnect, then connect again."
+        case .pairingFailed: "Couldn’t connect. Make a new link or check the server address."
+        case .keychainLeft: "Keychain didn’t delete the saved key. Try Disconnect again, or remove this Mac on your server."
+        }
+    }
+}
+
 @MainActor final class RemoteConnection: ObservableObject {
     @Published private(set) var origin: URL?
-    @Published private(set) var status = "Not connected"
+    @Published private(set) var status = ServerLink.notConnected
     @Published private(set) var busy = false
     @Published private(set) var pairingError: String?
 
@@ -84,15 +101,14 @@ private struct PairedServer: Codable {
 
     func stop() { relay.stop() }
 
+    func retryNow() { relay.retryNow() }
+
     func disconnect() {
         stop()
         let result = SecItemDelete(key as CFDictionary)
-        if result == errSecSuccess || result == errSecItemNotFound {
-            origin = nil
-            status = "Not connected"
-        } else {
-            status = "Could not remove the saved connection. Unpair on the server."
-        }
+        guard result == errSecSuccess || result == errSecItemNotFound else { status = .keychainLeft; return }
+        origin = nil
+        status = .notConnected
     }
 
     func pair(_ server: URL, with rawKey: String) async -> Bool {
@@ -162,7 +178,7 @@ private struct PairedServer: Codable {
                 try self.store(paired)
                 self.connect(paired)
             } catch {
-                self.status = "Couldn't pair. Prepare a new link or check the server address."
+                self.status = .pairingFailed
             }
         }
     }
@@ -173,14 +189,15 @@ private struct PairedServer: Codable {
         url.scheme = "wss"
         guard let endpoint = url.url else { return }
         origin = server.origin
-        status = "Connecting…"
+        status = .connecting
         var request = URLRequest(url: endpoint, timeoutInterval: 12)
         request.setValue("Bearer \(server.token)", forHTTPHeaderField: "Authorization")
-        relay.start(request, firstRetry: 1, apply: apply) { [weak self] event in
+        relay.start(request, apply: apply) { [weak self] event in
             switch event {
-            case .opened: self?.status = "Connected"
+            case .opened: self?.status = .connected
             case .answering: break
-            case .lost: self?.status = "Disconnected. Reconnecting…"
+            case .waiting(let online): self?.status = online ? .reconnecting : .offline
+            case .rejected: self?.status = .removed
             }
         }
     }

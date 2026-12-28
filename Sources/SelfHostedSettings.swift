@@ -33,7 +33,7 @@ struct SelfHostedSettings: View {
         }
     }
 
-    private var ready: Bool { connection.status == "Connected" }
+    private var ready: Bool { connection.status == .connected }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -44,9 +44,10 @@ struct SelfHostedSettings: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("This Mac").font(.headline)
-                    Label(ready ? "Connected to server" : connection.status, systemImage: ready ? "checkmark.circle.fill" : "circle")
+                    Label(connection.status.label, systemImage: ready ? "checkmark.circle.fill" : "circle")
                         .font(.subheadline)
                         .foregroundStyle(ready ? Color.green : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if ready {
                         Text(hostedAvailable ? "Now set up your assistant below." : "Now set up your assistant above.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -67,6 +68,9 @@ struct SelfHostedSettings: View {
                         guard let endpoint = connection.assistantEndpoint else { return }
                         NSPasteboard.general.clearContents()
                         form.copiedEndpoint = NSPasteboard.general.setString(endpoint.absoluteString, forType: .string)
+                    }
+                    if connection.status == .reconnecting {
+                        Button("Try Now") { connection.retryNow() }
                     }
                     Button("Disconnect") { connection.disconnect() }
                         .disabled(connection.busy)
