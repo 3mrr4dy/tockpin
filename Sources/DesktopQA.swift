@@ -622,6 +622,7 @@ extension Desktop {
         setWidgetPinned(false)
         for prior in s.timeline.active { s.finish(prior) }
         runAlertSmoke { check($0, $1) }
+        runEventSmoke { check($0, $1) }
         s.mode = .reminder
         s.create("Last reminder lifecycle", due: Date().addingTimeInterval(120))
         if let row = s.widgetRings.first {

@@ -289,5 +289,6 @@ import CoreGraphics
         try runConnectTests()
         try runUpdatesTests()
         try runEventTests()
+        try runReturnTests()
     }
 }

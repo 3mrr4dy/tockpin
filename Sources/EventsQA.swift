@@ -1,0 +1,56 @@
+import AppKit
+
+extension Desktop {
+    /// Run by runSmoke, with no timers active.
+    func runEventSmoke(_ check: (Bool, String) -> Void) {
+        let app = "com.example.qa"
+        let now = EventReminder(title: "QA right away", trigger: .opensApp(id: app, name: "QA"))
+        let later = EventReminder(title: "QA later", trigger: .startsUp, delay: 30, kind: .task)
+        eventReminders.save(now)
+        eventReminders.save(later)
+        func active(_ title: String) -> [Entry] { s.timeline.active.filter { $0.title == title } }
+
+        let key = NSApp.keyWindow
+        eventWatcher.appsChanged([app])
+        let first = active("QA right away")
+        check(first.count == 1 && first.first?.alerted == true && displayed == first.first?.id && !overlays.isEmpty,
+              "opening an app alerts at once")
+        check(!widget.isVisible && !s.showWidget && NSApp.keyWindow === key, "an automatic reminder leaves the widget and the keyboard alone")
+        eventWatcher.appsChanged([])
+        eventWatcher.appsChanged([app])
+        check(active("QA right away").count == 1, "the event does nothing while its alert waits")
+        first.forEach { s.finish($0) }
+        check(overlays.isEmpty, "answering an automatic reminder closes its alert")
+        eventReminders.delete(now.id)
+
+        showComposer(editing: false)
+        s.draftTitle = "Half typed"; s.draftTime = "42"
+        eventReminders.save(EventReminder(title: "QA over a draft", trigger: .wakes))
+        let frame = widget.frame
+        eventWatcher.onEvent(.woke)
+        let interrupting = active("QA over a draft")
+        check(displayed != nil && displayed == interrupting.first?.id && widget.frame == frame,
+              "an automatic alert doesn't move the open widget")
+        interrupting.forEach { s.finish($0) }
+        let start = Date()
+        eventWatcher.onEvent(.startedUp)
+        let running = active("QA later")
+        check(running.count == 1 && running.first.map { !$0.alerted && $0.kind == .task && abs($0.dueAt.timeIntervalSince(start) - 1800) < 1 } == true &&
+              overlays.isEmpty, "a delayed reminder starts a timer for its time")
+        check(s.composerOpen && s.draftTitle == "Half typed" && s.draftTime == "42" && widget.isVisible,
+              "automatic reminders keep what is being typed")
+        eventWatcher.onEvent(.startedUp)
+        check(active("QA later").map(\.id) == running.map(\.id), "a second event while the timer runs starts nothing")
+        running.forEach { s.finish($0, cancel: true) }
+        setComposer(false)
+        setWidget(false, animated: false)
+        for row in eventReminders.rows { eventReminders.delete(row.id) }
+
+        let last = s.prefs.string(forKey: "bootSession")
+        s.prefs.removeObject(forKey: "bootSession")
+        check(!EventWatcher.startedUp("a", s.prefs) && !EventWatcher.startedUp("a", s.prefs) && EventWatcher.startedUp("b", s.prefs) &&
+              !EventWatcher.startedUp("b", s.prefs), "only the first launch after the Mac started counts as turning it on")
+        check(!EventWatcher.startedUp(s.prefs) || s.prefs.string(forKey: "bootSession")?.count == 36, "the Mac's start can be read")
+        s.prefs.set(last, forKey: "bootSession")
+    }
+}
