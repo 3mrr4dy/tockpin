@@ -27,6 +27,8 @@ import SwiftUI
     func show(_ missed: [Entry], under view: NSView, animated: Bool) {
         rows = missed
         popover.animates = animated
+        // Otherwise it takes the menu bar's look, which follows the wallpaper.
+        popover.appearance = NSApp.effectiveAppearance
         let content = NSHostingController(rootView: MissedList(list: self))
         content.sizingOptions = .preferredContentSize
         popover.contentViewController = content
