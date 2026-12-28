@@ -112,7 +112,7 @@ struct HostedCard: View {
         case .dismiss: Button("Dismiss") { hosted.dismiss() }
         case .copyLink: Button(ui.copied ? "Copied" : "Copy Link Again") { ui.copied = hosted.copyLink() }
         case .openAssistant:
-            if let assistant = hosted.assistant, let destination = assistant.destination {
+            if let assistant = AssistantClient.allCases.first(where: { $0.title == link.client }), let destination = assistant.destination {
                 Button("Open \(assistant.title)") { openURL(destination) }
             }
         case .cancel: Button("Cancel") { Task { await hosted.cancel() } }

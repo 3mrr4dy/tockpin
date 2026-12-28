@@ -81,7 +81,6 @@ private func hostedSecret() throws -> String {
 
     @Published private(set) var link = AssistantLink()
     @Published private(set) var present: HostedConsent?
-    var assistant: AssistantClient? { AssistantClient.allCases.first { $0.title == link.client } }
     var available: Bool { config != nil }
     private lazy var config = HostedConfig.bundled()
     var onConsent: (() -> Void)?
