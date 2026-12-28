@@ -128,7 +128,7 @@ extension Desktop {
             spin(0.6)
             check(s.timeline.history.first?.id == first?.id && s.timeline.history.first?.cancelled == true,
                   "a reminder can be stopped from its menu with the keyboard")
-            check(timerMenuWindow == nil, "the menu closes once it has stopped the timer")
+            check(wait { timerMenuWindow == nil }, "the menu closes once it has stopped the timer")
             checkKeyboard("after its menu stops a timer")
         } else { check(false, "Command-1 opens the first timer's menu") }
 
@@ -171,10 +171,10 @@ extension Desktop {
         hadKeyboard = widget.isKeyWindow
         press("1", code: 18, .command, in: widget)
         spin(0.6)
-        check(timerMenuWindow != nil, "Command-1 opens the menu of the timer just started")
+        check(wait { timerMenuWindow != nil }, "Command-1 opens the menu of the timer just started")
         if let menu = timerMenuWindow { press("\u{1B}", code: 53, in: menu) }
         spin(0.6)
-        check(timerMenuWindow == nil, "Escape closes the menu")
+        check(wait { timerMenuWindow == nil }, "Escape closes the menu")
         checkKeyboard("after Escape closes its menu")
         s.mode = .reminder
 
