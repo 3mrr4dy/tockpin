@@ -2,18 +2,16 @@ import Foundation
 
 /// Something that happens on the Mac.
 enum MacEvent: Equatable {
-    case openedApp(id: String), quitApp(id: String), startedUp, woke, unlocked, cameBack, connectedDisplay, pluggedIn
+    case openedApp(id: String), startedUp, woke, unlocked
 }
 
 /// A reminder that starts from an event instead of a set time.
 struct EventReminder: Codable, Identifiable, Equatable {
     enum Trigger: Codable, Hashable {
         /// The app's bundle identifier, and its name for display.
-        case opensApp(id: String, name: String), quitsApp(id: String, name: String)
-        case startsUp, wakes, unlocks, comesBack, connectsDisplay, plugsIn
+        case opensApp(id: String, name: String)
+        case startsUp, wakes, unlocks
     }
-    /// Minutes after midnight. `from` later than `to` runs past midnight.
-    struct Hours: Codable, Equatable { var from: Int, to: Int }
     enum Frequency: String, Codable, CaseIterable { case everyTime, oncePerDay }
 
     var id = UUID()
@@ -27,14 +25,6 @@ struct EventReminder: Codable, Identifiable, Equatable {
     var lastStarted: Date?
     /// The timer it started last, so one that still runs isn't started twice.
     var lastTimer: UUID?
-    // Optional, so files saved before these existed still read.
-    /// For waking, unlocking and coming back: only after at least this many minutes away.
-    var minAway: Int?
-    /// `Calendar` weekdays (1 is Sunday). Nil is every day.
-    var days: Set<Int>?
-    var hours: Hours?
-    /// For a delayed reminder that starts with an app: quitting the app first cancels it.
-    var cancelsOnQuit: Bool?
 
     /// The longest delay, 23 h 59 min.
     static let maxDelay = 23 * 60 + 59
@@ -48,13 +38,9 @@ struct EventReminder: Codable, Identifiable, Equatable {
     var triggerText: String {
         switch trigger {
         case .opensApp(_, let name): "When I open \(name)"
-        case .quitsApp(_, let name): "When I quit \(name)"
         case .startsUp: "When I turn on this Mac"
         case .wakes: "When this Mac wakes up"
         case .unlocks: "When I unlock this Mac"
-        case .comesBack: "When I come back"
-        case .connectsDisplay: "When I connect a display"
-        case .plugsIn: "When I plug in the charger"
         }
     }
     var timingText: String {
@@ -85,13 +71,9 @@ extension EventReminder.Trigger {
     var event: MacEvent {
         switch self {
         case .opensApp(let id, _): .openedApp(id: id)
-        case .quitsApp(let id, _): .quitApp(id: id)
         case .startsUp: .startedUp
         case .wakes: .woke
         case .unlocks: .unlocked
-        case .comesBack: .cameBack
-        case .connectsDisplay: .connectedDisplay
-        case .plugsIn: .pluggedIn
         }
     }
 }
