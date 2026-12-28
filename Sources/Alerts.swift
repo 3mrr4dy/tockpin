@@ -1,9 +1,5 @@
 import AppKit
 import SwiftUI
-import EventKit
-import Carbon
-import ServiceManagement
-import UserNotifications
 
 final class AlertPresentation: ObservableObject {
     @Published var contentVisible = false

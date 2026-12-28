@@ -1,9 +1,4 @@
 import AppKit
-import SwiftUI
-import EventKit
-import Carbon
-import ServiceManagement
-import UserNotifications
 
 @main struct Main {
     @MainActor static func main() {
