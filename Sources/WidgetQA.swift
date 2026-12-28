@@ -35,7 +35,7 @@ extension Desktop {
             showComposer()
             s.draftTitle = landlord
             later(0.5) { self.focusComposerText(duration: true) }
-            later(1) { self.fieldEditor?.insertText("٢٥", replacementRange: NSRange(location: 0, length: 1)) }
+            later(1.5) { self.fieldEditor?.insertText("٢٥", replacementRange: NSRange(location: 0, length: 1)) }
         case "entry-arabic-title":
             showComposer()
             later(0.5) { self.fieldEditor?.insertText("اتصل بالبنك", replacementRange: NSRange(location: 0, length: 0)) }
@@ -131,6 +131,7 @@ extension Desktop {
             editor.insertText(text, replacementRange: editor.selectedRange())
             spin(0.1)
         }
+        check(fieldEditor?.selectedRange() == NSRange(location: 0, length: 1), "the shortcut selects the minutes, ready to type over")
         type("٢"); type("٥")
         check(s.draftTime == "25" && fieldEditor?.string == "25", "Arabic digits are read as the time")
         type("x")

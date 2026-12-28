@@ -74,7 +74,7 @@ struct QuickEntry: View {
                             TextField("1", text: Binding(get: { s.draftTime }, set: { candidate in
                                 let time = EntryText.time(candidate)
                                 if Due.allowsPartial(time) { s.draftTime = time }
-                                if s.draftTime != candidate { correctEditor(.time) }
+                                if s.draftTime != candidate { correctEditor(.time, showing: candidate) }
                             }))
                             .textFieldStyle(.plain).modifier(FieldOnGlass(style: s.glassStyle))
                             .focused(focus, equals: .time)
@@ -123,7 +123,7 @@ struct QuickEntry: View {
             if s.composerEditing {
                 TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { typed in
                     s.draftTitle = EntryText.oneLine(typed)
-                    correctEditor(.label)
+                    correctEditor(.label, showing: typed)
                 }))
                     .font(.system(size: 13, weight: .medium)).textFieldStyle(.plain)
                     .multilineTextAlignment(titleSide.alignment(rightToLeft: EntryText.readsRightToLeft(s.draftTitle),
@@ -213,11 +213,11 @@ struct QuickEntry: View {
     }
 
     /// SwiftUI keeps showing what was typed when the binding stores something else.
-    private func correctEditor(_ field: Composer.Focus) {
+    private func correctEditor(_ field: Composer.Focus, showing typed: String) {
         DispatchQueue.main.async {
             let text = field == .time ? s.draftTime : s.draftTitle
             guard focus.wrappedValue == field, let editor = app.widget.firstResponder as? NSTextView,
-                  !editor.hasMarkedText() else { return }
+                  !editor.hasMarkedText(), editor.string == typed else { return }
             if field == .label {
                 let side: NSTextAlignment = EntryText.readsRightToLeft(text) ? .right : .left
                 if editor.alignment != side { editor.alignment = side }
