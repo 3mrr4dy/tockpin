@@ -31,7 +31,9 @@ final class KeyPanel: NSPanel {
     private let trayLabel = TrayLabel()
     lazy var position = WidgetPosition(state: s, panel: widget, remembers: !testing)
     lazy var alerts = AlertOverlays(state: s, testing: testing)
-    var regularAlerts: RegularAlerts?
+    var regularAlerts: RegularAlerts? {
+        didSet { regularAlerts?.onPosted = { [weak self] id in self?.eventReminders.noteShown(id) } }
+    }
     lazy var appWindows = AppWindows(app: self, state: s, remembersFrames: !testing)
     private lazy var shortcuts = ShortcutCenter(state: s) { [weak self] id in self?.shortcutPressed(id) }
     private var observers: [Any] = []
@@ -52,6 +54,7 @@ final class KeyPanel: NSPanel {
     private var dismissedAlerts: [UUID: Date] = [:]
     /// Alerts whose sound was played, so showing one again on new displays stays quiet.
     private var soundedAlerts: [UUID: Date] = [:]
+    private var heldAlerts = Set<UUID>()
 
     // Widget panel
     var hideWidgetTimer: Timer?
@@ -88,6 +91,7 @@ final class KeyPanel: NSPanel {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         AppWindows.installMainMenu()
+        guard testing || OtherCopies().makeWay() else { NSApp.terminate(nil); return }
         let url = testing ? FileManager.default.temporaryDirectory.appendingPathComponent("Tockpin-QA-\(UUID())/ledger.json") :
             URL.applicationSupportDirectory.appendingPathComponent("Tockpin/ledger.json")
         s = TimerState(url: url, prefs: testing ? UserDefaults(suiteName: "com.amrrady.tockpin.qa")! : .standard)
@@ -120,19 +124,25 @@ final class KeyPanel: NSPanel {
             if Features.assistants { startConnections() }
             updates.startDaily()
         }
+        if testing {
+            s.tick()
+            startProbe()
+            return
+        }
+        // Asked at every launch, or the next one would mistake an old start for a new one.
+        let first = EventWatcher.firstLaunch(s.prefs)
+        if FileManager.default.fileExists(atPath: s.url.path) { s.prefs.set(true, forKey: "hasCompletedOnboarding") }
+        // Nothing should cover the first-run guide.
+        let welcomed = s.prefs.bool(forKey: "hasCompletedOnboarding")
+        beginAlerts(startedUp: first.startedUp && welcomed, loggedIn: first.loggedIn && welcomed)
+        if !welcomed { showWelcome() }
+    }
+
+    /// The watcher first: what came due while the Mac was off may have to make way for the event that is coming.
+    func beginAlerts(startedUp: Bool, loggedIn: Bool) {
+        alerts.setAway(.locked, eventWatcher.read().locked)
+        eventWatcher.start(startedUp: startedUp, loggedIn: loggedIn)
         s.tick()
-        if testing { startProbe() }
-        else if !s.prefs.bool(forKey: "hasCompletedOnboarding") {
-            if FileManager.default.fileExists(atPath: s.url.path) {
-                s.prefs.set(true, forKey: "hasCompletedOnboarding")
-            } else { showWelcome() }
-        }
-        if !testing {
-            // Asked at every launch, or the next one would mistake an old start for a new one.
-            let startedUp = EventWatcher.startedUp(s.prefs)
-            // Nothing should cover the first-run guide.
-            eventWatcher.start(startedUp: startedUp && s.prefs.bool(forKey: "hasCompletedOnboarding"))
-        }
     }
 
     private func connectEventReminders() {
@@ -146,6 +156,8 @@ final class KeyPanel: NSPanel {
             self?.eventReminders.handle(event)
             self?.refresh()
         }
+        eventWatcher.onChange = { [weak self] in self?.refresh() }
+        alerts.onSeen = { [weak self] id in self?.eventReminders.noteShown(id) }
     }
 
     private func makeStatusItem() {
@@ -173,20 +185,23 @@ final class KeyPanel: NSPanel {
         })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
                 // The scheduled tick did not count the time asleep.
-                self.tickClock?.invalidate()
-                self.s.tick()
+                self?.eventWatcher.note(.woke)
+                self?.catchUp()
             }
         })
         observers.append(NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
                 // The scheduled tick was aligned to the old clock.
-                self.tickClock?.invalidate()
-                self.s.tick()
+                self?.catchUp()
             }
         })
+    }
+
+    private func catchUp() {
+        tickClock?.invalidate()
+        eventWatcher.noticeSleep()
+        s.tick()
     }
 
     private func observeAway() {
@@ -261,7 +276,9 @@ final class KeyPanel: NSPanel {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        s?.retrySave()
+        guard s != nil else { return } // Another copy keeps running instead of this one.
+        s.retrySave()
+        eventReminders.retrySave()
         remoteConnection.stop()
         shortcuts.unregister()
     }
@@ -446,7 +463,9 @@ final class KeyPanel: NSPanel {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.tickClock = nil
+                self.eventWatcher.noticeSleep()
                 self.s.tick()
+                self.eventReminders.retrySave()
                 // A persistence error can bypass TimerState's onChange callback.
                 self.scheduleTick()
             }
@@ -471,7 +490,8 @@ final class KeyPanel: NSPanel {
         // Each read of the timeline walks and sorts every stored row, history included, so take one per refresh.
         let active = s.timeline.active
         let running = active.filter { !$0.alerted }
-        let pending = active.filter(\.alerted)
+        let due = active.filter(\.alerted), held = heldBack(due)
+        let pending = due.filter { !held.contains($0.id) }
         keepClocksRunning(!running.isEmpty)
         if !testing {
             cues.selectAlternateAlert(s.alternateAlertSound)
@@ -493,10 +513,24 @@ final class KeyPanel: NSPanel {
         }
         showStatus()
         layoutWidget()
-        dismissedAlerts = dismissedAlerts.filter { dueDates[$0.key] == $0.value }
-        soundedAlerts = soundedAlerts.filter { dueDates[$0.key] == $0.value }
-        regularAlerts?.refresh(pending, seen: Set(dismissedAlerts.keys))
+        func stillDue(_ alert: (key: UUID, value: Date)) -> Bool { due.contains { $0.id == alert.key && $0.dueAt == alert.value } }
+        dismissedAlerts = dismissedAlerts.filter(stillDue)
+        soundedAlerts = soundedAlerts.filter(stillDue)
+        regularAlerts?.refresh(due, seen: held.union(dismissedAlerts.keys))
         showNextAlert(pending)
+    }
+
+    /// Timers left from an earlier event, whose next one is on its way and starts them again.
+    /// They stay quiet until it has come.
+    private func heldBack(_ due: [Entry]) -> Set<UUID> {
+        let now = Date()
+        let held = Set(due.map(\.id).filter { id in
+            guard let row = eventReminders.reminder(startedBy: id) else { return false }
+            return eventWatcher.expects(row.trigger.event) && eventReminders.starts(row, at: now)
+        })
+        if !held.isSubset(of: heldAlerts) { eventWatcher.recheck() }
+        heldAlerts = held
+        return held
     }
 
     private func showStatus() {

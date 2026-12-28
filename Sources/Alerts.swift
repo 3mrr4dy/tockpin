@@ -110,7 +110,7 @@ final class AlertPresentation: ObservableObject {
 
     func setAlert(_ view: AlarmView) {
         content.subviews.forEach { $0.removeFromSuperview() }
-        let host = NSHostingView(rootView: view)
+        let host = AlertHost(rootView: view)
         host.frame = content.bounds
         host.autoresizingMask = [.width, .height]
         content.addSubview(host)
@@ -150,6 +150,11 @@ final class AlertPresentation: ObservableObject {
         revealTimer?.invalidate()
         revealTimer = nil
     }
+}
+
+/// One click answers, also while another app has the keyboard.
+private final class AlertHost: NSHostingView<AlarmView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private final class AlarmPopoverState: ObservableObject {
