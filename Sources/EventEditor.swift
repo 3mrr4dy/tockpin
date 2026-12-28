@@ -131,7 +131,7 @@ struct EventEditor: View {
             }
             SettingsSwitch("Only between", $draft.limitsHours)
         }
-        if draft.limitsHours && draft.hours.to < draft.hours.from { SettingsHint("Until the next day.").padding(.bottom, 8) }
+        if draft.limitsHours && draft.hours.to < draft.hours.from { SettingsHint("Ends the next day.").frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8) }
         if draft.offersAway {
             SettingsRow("Away for at least", height: 40) { AwayPicker("Away for at least", $draft.awayLength, [nil] + EventDraft.awayLengths) }
         }
@@ -225,9 +225,9 @@ private struct DayStrip: View {
                 let day = (calendar.firstWeekday - 1 + offset) % 7 + 1, on = days.contains(day)
                 Button { if on { days.remove(day) } else { days.insert(day) } } label: {
                     Text(calendar.veryShortStandaloneWeekdaySymbols[day - 1])
-                        .fontWeight(on ? .semibold : .regular).foregroundStyle(on ? Color.tockpinBlue : Color.secondary)
+                        .foregroundStyle(on ? .primary : .secondary)
                         .frame(width: 26, height: 24)
-                        .background(on ? Color.tockpinBlue.opacity(0.14) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                        .background(on ? Color.tockpinBlue.opacity(0.30) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).help(calendar.standaloneWeekdaySymbols[day - 1])
@@ -253,6 +253,7 @@ private struct HourField: View {
             minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
         }), displayedComponents: .hourAndMinute)
             .datePickerStyle(.field).labelsHidden().fixedSize()
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.08)).allowsHitTesting(false) }
     }
 }
 
