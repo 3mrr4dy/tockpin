@@ -343,8 +343,7 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         row.days = Set(2...6); row.hours = .init(from: 540, to: 1050)
         check(text(row) == "Weekdays 9 AM to 5:30 PM, after 1 h 30 min away", "conditions read as one phrase")
         row.minAway = nil
-        print(["en_GB", "de_DE", "en_EG", "fr_FR", "ar_EG", "en_US@hours=h23"].map { "\($0): \(text(row, $0) ?? "nil")" })
-        check(text(row, "en_GB") == "Weekdays 09:00 to 17:30", "a 24-hour clock shows its minutes")
+        check(text(row, "en_GB") == "Weekdays 09:00 to 17:30", "a 24-hour clock shows its minutes: \(["en_GB", "de_DE", "en_EG", "en_US@hours=h23"].map { text(row, $0) ?? "nil" })")
         row.hours = nil
         check(text(row, "en_EG") == "Mon, Tue, Wed, Thu, Fri", "Monday to Friday isn't the working week everywhere")
         row.days = Set(1...5)
