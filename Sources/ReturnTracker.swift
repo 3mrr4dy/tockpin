@@ -24,6 +24,8 @@ struct ReturnTracker {
     static let settling = 2.0
     /// The same event again this soon is the same return.
     static let repeated = 10.0
+    /// Nobody watches this long without touching anything. Some apps keep the display awake for good.
+    static let longestShow = 4 * 3600.0
     /// How often to look for a break that starts, and for the return from it.
     static let breakLooks = 60.0, returnLooks = 5.0
 
@@ -53,6 +55,8 @@ struct ReturnTracker {
     private var touchAfter: TimeInterval?
     /// The Mac slept, was locked, turned its display off or was used by someone else, rather than just left alone.
     private var sessionEnded = false
+    /// When something last hinted that somebody may be back.
+    private var hintedAt = -Double.infinity
     private var lastReturn: (at: TimeInterval, away: TimeInterval)?
 
     /// An absence that had already begun counts from now, so starting in the middle of one never makes it longer than it was.
@@ -71,6 +75,7 @@ struct ReturnTracker {
 
     /// Returns what can be reported now.
     mutating func note(_ change: Change, _ presence: Presence = Presence(), at now: TimeInterval) -> [NoticedEvent] {
+        hintedAt = now
         switch change {
         case .goingToSleep:
             leave(presence, at: now)
@@ -88,8 +93,8 @@ struct ReturnTracker {
         case .unlocked:
             guard locked else { break }
             locked = false
-            // Somebody just typed a password or touched the sensor, so there is nothing left to wait for.
-            displaysAsleep = false; fallingAsleep = false; settlesAt = nil; touchAfter = nil; unlockedAt = now
+            // Nothing left to settle. But where no password is asked for, the lock screen also goes away by itself.
+            displaysAsleep = false; fallingAsleep = false; settlesAt = nil; unlockedAt = now
             if lockCounts { waiting.append(.unlocked) }
         case .displaysSlept: leave(presence, at: now); displaysAsleep = true
         case .displaysWoke:
@@ -122,25 +127,27 @@ struct ReturnTracker {
     func nextLook(after now: TimeInterval) -> TimeInterval? {
         if let settlesAt { return settlesAt }
         guard listening, visible else { return nil }
-        if let touchAfter { return now + ((sessionEnded || !waiting.isEmpty) && now - touchAfter < 30 ? 1 : Self.returnLooks) }
+        if touchAfter != nil { return now + (now - hintedAt < 30 ? 1 : Self.returnLooks) }
         return shortestBreak == nil ? nil : now + Self.breakLooks
     }
 
     private mutating func lookForBreak(_ presence: Presence, at now: TimeInterval) {
         guard waiting.isEmpty else { return }
-        if presence.watching { lastThere = now; gone = nil; touchAfter = nil }
+        if isWatching(presence) { lastThere = now; gone = nil; touchAfter = nil }
         guard let shortestBreak, gone == nil else { return }
         let last = max(lastThere, now - presence.idle)
         // Noticed early, so that the end of a break just long enough isn't missed between two looks.
         if now - last >= shortestBreak - 2 * Self.breakLooks { gone = last; touchAfter = now }
     }
 
+    private func isWatching(_ presence: Presence) -> Bool { presence.watching && presence.idle < Self.longestShow }
+
     private mutating func leave(_ presence: Presence, at now: TimeInterval) {
         defer { sessionEnded = true }
         guard !sessionEnded else { return }
         // A break that ended since the last look isn't part of this absence.
         if let touchAfter, presence.idle < now - touchAfter { gone = nil }
-        if gone == nil { gone = presence.watching ? now : min(now, max(lastThere, now - presence.idle)) }
+        if gone == nil { gone = isWatching(presence) ? now : min(now, max(lastThere, now - presence.idle)) }
         touchAfter = now
     }
 

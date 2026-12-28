@@ -73,7 +73,7 @@ func runReturnTests() throws {
     let quarter = 900.0, night = 28_800.0
 
     check(away(play([(100, .locked), (110, .goingToSleep), (night, .woke), (night + 60, .unlocked)], locked: { $0 >= 100 && $0 < night + 60 },
-                    touches: [95], shortestBreak: quarter)) == ["woke 479", "unlocked 479", "cameBack 479"], "a night away is one return with each event once")
+                    touches: [95, night + 59], shortestBreak: quarter)) == ["woke 479", "unlocked 479", "cameBack 479"], "a night away is one return with each event once")
     check(away(play([(700, .displaysSlept), (720, .goingToSleep), (1000, .woke)], asleep: { $0 >= 700 && $0 < 1000 }, touches: [100, 1001],
                     shortestBreak: quarter)) == ["woke 15", "cameBack 15"], "an absence begins at the last touch, not when the Mac fell asleep")
     check(away(play([(100, .locked), (700, .unlocked)], locked: { $0 >= 100 && $0 < 700 }, shortestBreak: quarter)) == ["unlocked 10"],
@@ -82,6 +82,10 @@ func runReturnTests() throws {
           away(play([(0, .goingToSleep), (3600, .woke), (3700, .displaysSlept), (3710, .goingToSleep), (night, .woke), (night, .displaysWoke)],
                     asleep: { $0 >= 3700 && $0 < night }, touches: [0, night + 7], shortestBreak: quarter)) == ["woke 480", "cameBack 480"],
           "a Mac that wakes by itself reports nothing until somebody touches it")
+    let selfUnlocked: [(TimeInterval, ReturnTracker.Change)] = [(100, .displaysSlept), (100, .locked), (5000, .displaysWoke), (5000.5, .unlocked)]
+    check(play(selfUnlocked, locked: { $0 >= 100 && $0 < 5000.5 }, touches: [50]).isEmpty &&
+          same(play(selfUnlocked, locked: { $0 >= 100 && $0 < 5000.5 }, touches: [50, 5003]), [(5003.5, .unlocked)]),
+          "a lock screen that goes away by itself waits for a touch")
     var brushed = ReturnTracker(locked: false)
     brushed.shortestBreak = quarter
     check(brushed.note(.goingToSleep, at: 100).isEmpty && !brushed.someoneIsHere &&
@@ -98,13 +102,15 @@ func runReturnTests() throws {
     check(play([], touches: [50, 7300], watching: 100...7200, shortestBreak: quarter, until: 7400).isEmpty &&
           away(play([], touches: [50, 9000], watching: 100...7200, shortestBreak: quarter, until: 9100)) == ["cameBack 30"],
           "a break begins when the video ends")
-    check(away(play([(7000, .locked), (7600, .unlocked)], locked: { $0 >= 7000 && $0 < 7600 }, touches: [50], watching: 100...7000)) == ["unlocked 10"],
+    check(away(play([], touches: [0, 30_000], watching: 100...40_000, shortestBreak: quarter, until: 31_000)) == ["cameBack 261"],
+          "something that keeps the display awake for good doesn't hide the night")
+    check(away(play([(7000, .locked), (7600, .unlocked)], locked: { $0 >= 7000 && $0 < 7600 }, touches: [50, 7599], watching: 100...7000)) == ["unlocked 10"],
           "locking the Mac after a video counts from then")
     check(play([], touches: [], shortestBreak: quarter, until: 5000).isEmpty, "a break that doesn't end reports nothing")
-    check(away(play(from: ReturnTracker(locked: true, at: 1000), [(1300, .unlocked)], locked: { $0 < 1300 }, touches: [0], shortestBreak: quarter)) == ["unlocked 5"] &&
+    check(away(play(from: ReturnTracker(locked: true, at: 1000), [(1300, .unlocked)], locked: { $0 < 1300 }, touches: [0, 1299], shortestBreak: quarter)) == ["unlocked 5"] &&
           away(play(from: ReturnTracker(locked: false, at: 1000), [(1000, .displaysWoke)], touches: [0, 1200], shortestBreak: quarter, until: 1400)) == [],
           "starting in the middle of an absence doesn't make it longer")
-    check(away(play([(100, .locked), (4000, .unlocked), (4000.4, .woke)], locked: { $0 >= 100 && $0 < 4000 }, touches: [99], shortestBreak: quarter)) ==
+    check(away(play([(100, .locked), (4000, .unlocked), (4000.4, .woke)], locked: { $0 >= 100 && $0 < 4000 }, touches: [99, 3999], shortestBreak: quarter)) ==
           ["unlocked 65", "cameBack 65", "woke 65"], "a wake announced after the unlock has the same absence")
     var idle = ReturnTracker(locked: false)
     idle.listening = false

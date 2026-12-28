@@ -181,10 +181,15 @@ struct MacReadings {
         return (state["CGSSessionScreenIsLocked"] as? Bool ?? false, state["kCGSSessionOnConsoleKey"] as? Bool ?? true)
     }
     var presence: () -> Presence = {
-        // Any input event. This tells how long ago one was, not what it was, so macOS asks nobody's leave.
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        return Presence(idle: idle, watching: idle > 30 && MacReadings.displayKeptAwake)
+        // This tells how long ago an event was, not what it was, so macOS asks nobody's leave.
+        func idle(_ type: CGEventType) -> TimeInterval { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: type) }
+        var time = idle(CGEventType(rawValue: ~0)!)
+        // Any event also counts the ones macOS makes up when something lights the display.
+        if time < 60 { time = MacReadings.touches.map(idle).min() ?? time }
+        return Presence(idle: time, watching: time > 30 && MacReadings.displayKeptAwake)
     }
+    private static let touches: [CGEventType] = [.mouseMoved, .keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                                 .leftMouseDragged, .scrollWheel, .tabletPointer]
     /// The external displays. The built-in one also comes and goes with the lid, and macOS makes one up while there is none.
     var displays: () -> Set<String> = {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
@@ -204,10 +209,15 @@ struct MacReadings {
         return hasBattery && IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? == kIOPSACPowerValue ? ["charger"] : []
     }
 
+    /// Whether an app keeps the display awake. `caffeinate`, which other keep-awake apps also use, does it for nobody in particular.
     static var displayKeptAwake: Bool {
         var found: Unmanaged<CFDictionary>?
-        guard IOPMCopyAssertionsStatus(&found) == kIOReturnSuccess, let levels = found?.takeRetainedValue() as? [String: Int] else { return false }
-        return [kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionTypeNoDisplaySleep].contains { levels[$0] ?? 0 > 0 }
+        guard IOPMCopyAssertionsByProcess(&found) == kIOReturnSuccess,
+              let processes = found?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return false }
+        return processes.values.joined().contains {
+            [kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionTypeNoDisplaySleep].contains($0[kIOPMAssertionTypeKey] as? String) &&
+            $0[kIOPMAssertionLevelKey] as? Int != kIOPMAssertionLevelOff && $0["Process Name"] as? String != "caffeinate"
+        }
     }
 }
 
