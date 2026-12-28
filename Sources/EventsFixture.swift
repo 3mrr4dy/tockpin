@@ -10,22 +10,24 @@ extension Desktop {
                 editor.insertText(text, replacementRange: editor.selectedRange())
             }
         }
-        /// Opens a menu in the frontmost window, by its place among them.
+        /// The sheet, or the page when there is none. It may not be the key window: macOS doesn't always let the app come forward.
+        var front: NSWindow? { appWindows.settings.map { $0.attachedSheet ?? $0 } }
+        /// Opens a menu by its place among them.
         func openMenu(_ index: Int) {
             func menus(in view: NSView) -> [NSPopUpButton] { ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(menus) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                let found = NSApp.keyWindow?.contentView.map { menus(in: $0) } ?? []
+                let found = front?.contentView.map { menus(in: $0) } ?? []
                 if found.indices.contains(index) { found[index].performClick(nil) }
             }
         }
-        let weekdays: Set = [1, 2, 3, 4, 5]
+        let weekdays = EventReminder.weekdays()
         switch scene {
         case "events-empty": break
         case "events-list", "events-delete":
             let safari = EventReminder.Trigger.opensApp(id: "com.apple.Safari", name: "Safari")
             for row in [EventReminder(title: "Review client messages", trigger: .startsUp, delay: 30),
-                        EventReminder(title: "راجع مواعيد النهارده", trigger: .opensApp(id: "com.apple.iCal", name: "Calendar"),
-                                      frequency: .oncePerDay, hours: .init(from: 9 * 60, to: 12 * 60)),
+                        EventReminder(title: "رد على إيميلات العملاء", trigger: .opensApp(id: "com.apple.mail", name: "Mail"),
+                                      frequency: .oncePerDay, days: weekdays),
                         EventReminder(title: "Close the tabs left over from yesterday before opening any new ones", trigger: safari,
                                       delay: 5, frequency: .oncePerDay, days: weekdays, hours: .init(from: 9 * 60, to: 17 * 60)),
                         EventReminder(title: "Stand up and stretch", trigger: .comesBack, delay: 50, isOn: false, minAway: 15)] {
@@ -65,7 +67,14 @@ extension Desktop {
             draft.when = .comesBack
             draft.breakLength = 30
             EventsUI.fixture.draft = draft
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { draft.showsMore = true }
+            // A click on the words "More options" opens them, not only one on the arrow.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                guard let front else { return }
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let click = NSEvent.mouseEvent(with: type, location: NSPoint(x: 72, y: 70), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: front.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) { front.sendEvent(click) }
+                }
+            }
         case "events-when", "events-apps":
             EventsUI.fixture.draft = EventDraft()
             openMenu(scene == "events-when" ? 0 : 1)

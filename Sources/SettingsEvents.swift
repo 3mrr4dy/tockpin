@@ -43,7 +43,7 @@ struct EventSettings: View {
         }
         .sheet(item: $ui.draft) { draft in
             EventEditor(draft: draft, reminders: reminders, s: s, launchAtLogin: launchAtLogin, loginError: loginError,
-                        room: max(240, (app.appWindows.settings?.screen?.visibleFrame.height ?? 700) - 150))
+                        room: max(240, (app.appWindows.settings?.screen?.visibleFrame.height ?? 700) - 134))
         }
         .alert("Delete “\(Self.short(ui.deleting?.title ?? ""))”?",
                isPresented: Binding(get: { ui.deleting != nil }, set: { if !$0 { ui.deleting = nil } }),

@@ -115,7 +115,7 @@ struct EventEditor: View {
             SettingsHint("If it wakes up locked, it counts from when you unlock it.").padding(.bottom, 14)
         case .comesBack:
             SettingsRow("Break of at least", height: 30) { AwayPicker("Break of at least", $draft.breakLength, EventDraft.awayLengths) }
-            note("No keyboard or mouse, or the Mac asleep or locked.")
+            note("Away from the keyboard and mouse, or the Mac asleep or locked.")
         case .unlocks, .connectsDisplay, .plugsIn: EmptyView()
         }
     }
@@ -123,16 +123,15 @@ struct EventEditor: View {
 
     @ViewBuilder private var more: some View {
         SettingsRow("Days", height: 40) { DayStrip(days: $draft.days) }
-        SettingsRow("Only between", height: 40) { SettingsSwitch("Only between", $draft.limitsHours) }
-        if draft.limitsHours {
-            HStack(spacing: 8) {
-                if draft.hours.to < draft.hours.from { SettingsHint("Ends the next day.") }
-                Spacer(minLength: 8)
+        SettingsRow("Only between", height: 40) {
+            if draft.limitsHours {
                 HourField(label: "From", minutes: $draft.hours.from)
-                Text("and")
-                HourField(label: "To", minutes: $draft.hours.to)
-            }.padding(.top, 2).padding(.bottom, 10)
+                Text("and").accessibilityHidden(true)
+                HourField(label: "To", minutes: $draft.hours.to).padding(.trailing, 4)
+            }
+            SettingsSwitch("Only between", $draft.limitsHours)
         }
+        if draft.limitsHours && draft.hours.to < draft.hours.from { SettingsHint("Until the next day.").padding(.bottom, 8) }
         if draft.offersAway {
             SettingsRow("Away for at least", height: 40) { AwayPicker("Away for at least", $draft.awayLength, [nil] + EventDraft.awayLengths) }
         }
@@ -226,9 +225,9 @@ private struct DayStrip: View {
                 let day = (calendar.firstWeekday - 1 + offset) % 7 + 1, on = days.contains(day)
                 Button { if on { days.remove(day) } else { days.insert(day) } } label: {
                     Text(calendar.veryShortStandaloneWeekdaySymbols[day - 1])
-                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .fontWeight(on ? .semibold : .regular).foregroundStyle(on ? Color.tockpinBlue : Color.secondary)
                         .frame(width: 26, height: 24)
-                        .background(on ? Color.tockpinBlue : Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                        .background(on ? Color.tockpinBlue.opacity(0.14) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).help(calendar.standaloneWeekdaySymbols[day - 1])
@@ -253,7 +252,7 @@ private struct HourField: View {
             let parts = calendar.dateComponents([.hour, .minute], from: $0)
             minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
         }), displayedComponents: .hourAndMinute)
-            .datePickerStyle(.stepperField).labelsHidden().fixedSize()
+            .datePickerStyle(.field).labelsHidden().fixedSize()
     }
 }
 

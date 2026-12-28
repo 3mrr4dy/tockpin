@@ -82,7 +82,7 @@ These work in the widget after you click it or open it with ⌃⌥Space:
 
 In **Settings → Automatic**, set a reminder to start when something happens on your Mac: you open or quit an app, turn the Mac on, wake it, unlock it, come back after a break, connect a display or plug in the charger. It can alert you right away or after a while: turn on the Mac, and half an hour later it says *Review messages*. One that waits runs like any other timer, so you can see it in the menu bar and cancel it.
 
-**More options** limits it to some days or hours, or starts a task instead of a reminder. **Try It Now**, in a reminder’s **…** menu, shows you its alert.
+**More options** limits it to some days or hours, or starts a task instead of a reminder. **Try It Now**, in a reminder's **…** menu, shows you its alert.
 
 An app counts when it starts, not when you switch to it. For **I turn on this Mac**, Tockpin has to launch at login, and the page has the switch for it. None of this needs a macOS permission.
 
