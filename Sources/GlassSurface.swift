@@ -89,6 +89,21 @@ struct QuickEntrySurface: ViewModifier {
     }
 }
 
+/// Desktop glass is dark in both appearances, so its text fields need the light placeholder and caret colors.
+struct FieldOnGlass: ViewModifier {
+    let style: String
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var onGlass: Bool {
+        if #available(macOS 26.0, *) { return style == "Liquid Glass" && !reduceTransparency }
+        return false
+    }
+    func body(content: Content) -> some View {
+        content.environment(\.colorScheme, onGlass ? .dark : scheme)
+    }
+}
+
 private struct StretchGlassMask: ViewModifier {
     let shape: ComposerShell
     @ViewBuilder func body(content: Content) -> some View {

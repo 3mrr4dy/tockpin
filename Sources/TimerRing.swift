@@ -68,12 +68,12 @@ struct TimerRing: View {
                     set: { showing in if !showing { closeMenu() } }),
                     arrowEdge: app.timerMenuEdge()) {
                     TimerMenu(row: row, finish: {
-                        closeMenu()
+                        closeMenu(keepKeyboard: true)
                         finish()
                     }, extend: { minutes in
-                        closeMenu()
+                        closeMenu(keepKeyboard: true)
                         withAnimation(transition) { s.extend(row, by: minutes) }
-                    })
+                    }, dismiss: { closeMenu(keepKeyboard: true) })
                     .onDisappear { closeMenu() }
                 }
             if hovered {
@@ -101,9 +101,17 @@ struct TimerRing: View {
         }
     }
 
-    private func closeMenu() {
+    /// A choice or Escape gives the keyboard back to the tray. A click elsewhere leaves it there,
+    /// and the tray then goes away as it does when it loses focus itself.
+    private func closeMenu(keepKeyboard: Bool = false) {
+        let wasOpen = app.timerMenuOwner == row.id
         if ui.timerActions == row.id { ui.timerActions = nil }
         app.setTimerMenuVisibility(false, for: row.id)
+        guard wasOpen else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            guard s.showWidget, app.timerMenuOwner == nil, !app.widget.isKeyWindow else { return }
+            if keepKeyboard { app.widget.makeKey() } else { app.widgetLostFocus() }
+        }
     }
     private func finish() {
         withAnimation(transition) { s.finish(row, cancel: row.kind == .reminder) }
@@ -152,6 +160,7 @@ private struct TimerMenu: View {
     let row: Entry
     let finish: () -> Void
     let extend: (Int) -> Void
+    let dismiss: () -> Void
 
     private var endTime: String {
         let time = row.dueAt.formatted(date: .omitted, time: .shortened)
@@ -187,10 +196,11 @@ private struct TimerMenu: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
-        .onKeyPress(keys: [.downArrow, .upArrow, .return, .space]) { press in
+        .onKeyPress(keys: [.downArrow, .upArrow, .return, .space, .escape]) { press in
             switch press.key {
             case .downArrow: choice.index = min(Self.extensions.count, (choice.index ?? -1) + 1)
             case .upArrow: choice.index = max(0, (choice.index ?? Self.extensions.count + 1) - 1)
+            case .escape: dismiss()
             default:
                 guard let index = choice.index else { return .ignored }
                 if index == 0 { finish() } else { extend(Self.extensions[index - 1]) }

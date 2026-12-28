@@ -130,6 +130,7 @@ extension Desktop {
         press("\t", code: 48, in: widget)
         spin(0.2)
         type("اتصل"); type(" Sara")
+        print("Entry: \(s.draftTime)|\(s.draftTitle)|\(fieldEditor?.string ?? "no editor")|key \(widget.isKeyWindow)|align \(fieldEditor?.alignment.rawValue ?? -1)")
         check(s.draftTitle == "اتصل Sara" && fieldEditor?.string == s.draftTitle, "Tab reaches the title, and typing Arabic keeps the caret")
         type("\nغدا")
         check(s.draftTitle == "اتصل Sara غدا" && fieldEditor?.string == s.draftTitle, "pasted lines join into one")

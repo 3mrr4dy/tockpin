@@ -61,10 +61,12 @@ struct QuickEntry: View {
                             .accessibilityHint("Switches to the other")
                         HStack(spacing: 3) {
                             TextField("1", text: Binding(get: { s.draftTime }, set: { candidate in
-                                let candidate = EntryText.time(candidate)
-                                if Due.allowsPartial(candidate) { s.draftTime = candidate }
+                                let time = EntryText.time(candidate)
+                                if Due.allowsPartial(time) { s.draftTime = time }
+                                if s.draftTime != candidate { correctEditor(.time) }
                             }))
-                            .textFieldStyle(.plain).focused(focus, equals: .time)
+                            .textFieldStyle(.plain).modifier(FieldOnGlass(style: s.glassStyle))
+                            .focused(focus, equals: .time)
                             .onAppear { if s.composerField == .duration { focus.wrappedValue = .time } }
                             .frame(width: QuickGeometry.timeFieldWidth(for: s.draftTime))
                             .onSubmit(submit)
@@ -108,9 +110,13 @@ struct QuickEntry: View {
                 }
             }
             if s.composerEditing {
-                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { s.draftTitle = EntryText.oneLine($0) }))
+                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { typed in
+                    s.draftTitle = EntryText.oneLine(typed)
+                    if s.draftTitle != typed { correctEditor(.label) }
+                }))
                     .font(.system(size: 13, weight: .medium)).textFieldStyle(.plain)
-                    .environment(\.layoutDirection, EntryText.readsRightToLeft(s.draftTitle) ? .rightToLeft : .leftToRight)
+                    .multilineTextAlignment(EntryText.readsRightToLeft(s.draftTitle) ? .trailing : .leading)
+                    .modifier(FieldOnGlass(style: s.glassStyle))
                     .focused(focus, equals: .label)
                     .accessibilityLabel("Title")
                     .onAppear { if s.composerField == .title { focus.wrappedValue = .label } }
@@ -191,6 +197,18 @@ struct QuickEntry: View {
         .modifier(QuickEntrySurface(style: s.glassStyle,
                                     pinch: stretchShape.bend, radius: stretchShape.radius, rubberRim: true))
         .animation(s.scrubProgress == nil ? transition : nil, value: s.draftMinutes)
+    }
+
+    /// SwiftUI keeps showing what was typed when the binding stores something else.
+    private func correctEditor(_ field: Composer.Focus) {
+        DispatchQueue.main.async {
+            let text = field == .time ? s.draftTime : s.draftTitle
+            guard focus.wrappedValue == field, let editor = app.widget.firstResponder as? NSTextView,
+                  !editor.hasMarkedText(), editor.string != text else { return }
+            let afterCaret = (editor.string as NSString).length - NSMaxRange(editor.selectedRange())
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: max(0, (text as NSString).length - afterCaret), length: 0))
+        }
     }
 
     private func updateDuration(_ minutes: Int) {

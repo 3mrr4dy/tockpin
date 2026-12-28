@@ -88,7 +88,8 @@ struct Composer: View {
                     Text("·").foregroundStyle(.secondary)
                     Text(row.dueAt.formatted(date: .omitted, time: .shortened))
                         .font(.system(size: 10, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(.secondary).fixedSize()
+                        // The secondary style nearly vanishes on this material over a dark desktop.
+                        .foregroundStyle(Color.primary.opacity(0.75)).fixedSize()
                 }
                 .padding(.horizontal, 8).frame(width: s.hoverWidth(row), height: 22)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
