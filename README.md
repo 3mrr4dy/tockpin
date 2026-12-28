@@ -12,8 +12,6 @@
 
 Tockpin is a free timer that lives in your Mac's menu bar. Drag to pick a few minutes, get back to what you were doing, and it tells you when time is up.
 
-<!-- SCREENSHOTS: add the real ones here (widget with a running timer, full-screen alert, History), then delete this comment. -->
-
 ## Install
 
 You need macOS 14 or later. Tockpin runs on Apple silicon and Intel Macs.
@@ -30,43 +28,70 @@ You do this once for each version you install. Tockpin has no Dock icon while it
 
 ## Your first timer
 
+The first time it opens, Tockpin shows a short guide. You choose how alerts look, and the last page starts a one-minute timer so you can watch the whole thing happen. After that:
+
 1. Click the Tockpin icon in the menu bar. A small bar opens with **1 min** in it.
 2. Drag the grip at its right end to the right until it shows the minutes you want, up to 99, and let go.
 3. Type what it's for, or leave it empty, and press **Return**.
 
-The countdown now runs in the menu bar. Click the icon to see your timers: click one to add time, or point at it and click the **×** to cancel it.
+<img src="Resources/Screenshots/drag.png" alt="Dragging the grip: the bar has stretched to 45 min and shows when that would end" width="480">
 
-For a longer timer or a set time, press **⌃⌥Space** (Control, Option and Space) and type it: `240` is four hours, and `14:30` is half past two today. Clock times use 24 hours.
+The time left shows in the menu bar. Click the icon to see your timers: click one to add time or stop it, or point at it to read its title and cancel it with the **×**.
 
-- A **Reminder** alerts you and is done. A **Task** stays until you mark it **Done**, and can show its title in the widget. Click the small symbol beside the minutes to switch.
-- Right-click the menu bar icon for **History**, **Settings** and **Always on Desktop**, which keeps the timers floating on your screen.
+<img src="Resources/Screenshots/widget.png" alt="The widget with a reminder at 12 minutes, the task Write the intro at 20 min and a reminder at 45 minutes" width="480">
+
+To type the time instead, press **⌃⌥Space** (Control, Option and Space) in any app:
+
+| Type | To get |
+| --- | --- |
+| `25` | 25 minutes |
+| `1h 15m`, `1.5h` or `90s` | That long, up to 24 hours |
+| `2:30pm` or `14:30` | An alert at that time today |
+
+A **Reminder** alerts you and is done. A **Task** stays until you mark it **Done**, and the next one due shows its title in the widget. While you type a timer, click the small symbol beside the time to switch.
+
+### The right-click menu
+
+Right-click the menu bar icon to see your timers, add time to one, or cancel it. Reminders whose alert closed before you answered are listed there under **Missed** until you open the menu or History. **Always on Desktop** keeps the timers floating on your screen. **History** and **Settings** are there too.
+
+<img src="Resources/Screenshots/menu.png" alt="The right-click menu, with a missed reminder, three running timers, and History, Settings and Always on Desktop" width="324">
 
 ## Shortcuts
 
-These work in any app. Change them, and the four quick timers, in **Settings → Shortcuts**.
+These work in any app. Change them, and the minutes of the four quick timers, in **Settings → Shortcuts**.
 
 | Keys | What it does |
 | --- | --- |
-| ⌃⌥Space | Open Tockpin and type a timer |
+| ⌃⌥Space | Open the widget and type a timer |
 | ⌃⌥1, 2, 3, 4 | Start a 5, 10, 15 or 25 minute reminder |
 | ⌃⌥⌫ | Cancel the last reminder |
 | ⌃⌥H | Open History |
 | ⌃⌥, | Open Settings |
 
-While typing a timer: **Tab** switches between the time and the title, **↑** and **↓** in the title switch between Reminder and Task, **Return** starts it and **Esc** closes it.
+These work in the widget after you click it or open it with ⌃⌥Space:
+
+| Keys | What it does |
+| --- | --- |
+| Tab | Switch between the time and the title |
+| ↑ and ↓ in the title | Switch between Reminder and Task |
+| Return | Start the timer |
+| Esc | Close |
+| ⌘1 to ⌘5 | Open a timer's menu, then ↑, ↓ and Return to choose |
 
 ## Alerts
 
 Choose in **Settings → Notifications**:
 
-- **Blur Screen** (the default) covers every display with the reminder, and shows even when a Focus is on. It closes by itself after 10 seconds. Turn off **Auto-close after 10 sec** if you want it to wait for you.
-- **Regular** sends a normal macOS notification. macOS asks for your permission, and a Focus can hide it.
+- **Full screen** (the default) covers every display, even during a Focus, and needs no permission. It closes by itself after 10 seconds. Turn off **Close after 10 seconds** if you want it to wait for you.
+- **Banner** shows a normal macOS notification. macOS asks for your permission, and a Focus can hide it. If macOS refuses the banner, Tockpin shows the full-screen alert instead.
 
-Both can play a sound and both let you snooze. **Show Test Notification** shows you what to expect.
+<img src="Resources/Screenshots/alert.png" alt="The full-screen alert saying Take the bread out, with Close and Snooze Reminder buttons" width="640">
 
-Tockpin has to be running to alert you. Turn on **Launch at Login** in **Settings → General** so it's always there. A timer that ran out while your Mac was asleep, or while Tockpin was closed, alerts you as soon as it's back.
+Both can play a sound, and both let you snooze a reminder. Click the eye beside **When a timer ends** to see a test alert.
 
-To get reminders on your iPhone or Apple Watch as well, turn on **Sync with Apple Reminders** in **Settings → General**.
+Tockpin has to be running to alert you. Turn on **Launch at login** in **Settings → General** so it's always there. A timer that ran out while your Mac was asleep, or while Tockpin was closed, alerts you as soon as it's back.
+
+To get reminders on your iPhone, iPad or Apple Watch as well, turn on **Sync with Apple Reminders** in **Settings → General**.
 
 ## Connect ChatGPT or Claude
 
@@ -82,21 +107,23 @@ You don't need a Tockpin account, but your ChatGPT or Claude account has to allo
 
 Your timers and history stay on your Mac. There is no account, no analytics and no advertising. Tockpin uses the internet for two things:
 
-- **The update check.** Once a day Tockpin asks GitHub for the number of the latest version. The request carries nothing about you or your timers, though GitHub sees your IP address, as any website does. Tockpin never downloads or installs anything by itself. You can turn the check off in **Settings → About**.
+- **The update check.** Once a day Tockpin asks GitHub for the latest version. The request carries nothing about you or your timers, though GitHub sees your IP address, as any website does. When there's a new version, the right-click menu and **Settings → About** link to its page. Tockpin never downloads or installs anything by itself. To stop asking, turn off **Check for updates every day** in **Settings → About**.
 - **A connected assistant.** Only if you connect one, Tockpin keeps a link open to its [connection service](HostedPilot/README.md). What you ask for passes through it, including the titles of reminders you start or list that way. The service doesn't store them, and your history isn't sent.
 
 If you turn on **Sync with Apple Reminders**, your timers go into a Tockpin list in Reminders. Apple may then sync that list through your iCloud account.
 
 ## Uninstall
 
-1. If you connected an assistant, open **Settings → Assistants** and click **Disconnect**. If you turned on **Launch at Login**, turn it off.
-2. Right-click the menu bar icon and choose **Quit Tockpin**.
-3. Move **Tockpin** from Applications to the Trash.
+1. If you connected an assistant, open **Settings → Assistants** and click **Disconnect**. This also removes its key from your Keychain. Then remove Tockpin in ChatGPT or Claude.
+2. Turn off **Launch at login** in **Settings → General** if it's on.
+3. Right-click the menu bar icon and choose **Quit Tockpin**.
+4. Move **Tockpin** from Applications to the Trash.
 
-That leaves your timers and settings in place in case you come back. To remove them too, choose **Go → Go to Folder…** in the Finder and delete:
+That leaves your timers and settings in place in case you come back. To remove them too, choose **Go → Go to Folder…** in the Finder and delete these. The last one isn't on every Mac.
 
-- `~/Library/Application Support/Tockpin` (timers and history)
-- `~/Library/Preferences/com.amrrady.tockpin.plist` (settings)
+- `~/Library/Application Support/Tockpin`: running timers (`ledger.json`) and history (`ledger-history.jsonl`)
+- `~/Library/Preferences/com.amrrady.tockpin.plist`: settings
+- `~/Library/Saved Application State/com.amrrady.tockpin.savedState`: window positions kept by macOS
 
 If you used Apple Reminders sync, delete the Tockpin list in Reminders yourself.
 

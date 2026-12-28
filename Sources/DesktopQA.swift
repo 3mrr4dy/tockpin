@@ -74,7 +74,7 @@ extension Desktop {
                 // Once the opening motion has settled, as for a person.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     self.s.scrub = DurationScrub(startX: 0, startY: 0, startMinutes: 1)
-                    self.s.scrubProgress = 25; self.s.draftMinutes = 25; self.s.draftTime = "25"
+                    self.s.scrubProgress = 45; self.s.draftMinutes = 45; self.s.draftTime = "45"
                     self.adjustComposerWidth()
                 }
             } else if scene == "readme-alert" {

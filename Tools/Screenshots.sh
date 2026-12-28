@@ -20,26 +20,8 @@ tabs=(general widget notifications focus assistants shortcuts about)
 for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
 shoot settings-widget-dark --settings-tab=1 --dark
 
-# The README's pictures: one region of a plain page, at 2x when the display has such a mode.
-# On CI this switches the display, so it comes last.
-size=($(swift - <<'SWIFT'
-import CoreGraphics
-import Foundation
-let display = CGMainDisplayID()
-let all = CGDisplayCopyAllDisplayModes(display, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
-let sharp = all.filter { $0.pixelWidth == 2 * $0.width && (900...1500).contains($0.width) }.max { $0.width < $1.width }
-for mode in all { FileHandle.standardError.write("mode \(mode.width)x\(mode.height) pixels \(mode.pixelWidth)\n".data(using: .utf8)!) }
-if ProcessInfo.processInfo.environment["CI"] != nil, let sharp {
-    var change: CGDisplayConfigRef?
-    CGBeginDisplayConfiguration(&change)
-    CGConfigureDisplayWithDisplayMode(change, display, sharp, nil)
-    CGCompleteDisplayConfiguration(change, .forSession)
-}
-print(Int(CGDisplayBounds(display).width), Int(CGDisplayBounds(display).height))
-SWIFT
-))
-echo "README display: $size"
-sleep 3
+# The README's pictures: one region of a plain page. They're 2x on a Retina display.
+size=($(swift -e 'import CoreGraphics; let b = CGDisplayBounds(CGMainDisplayID()); print(Int(b.width), Int(b.height))'))
 if (( $#size == 2 )); then
   region=(-R $((size[1] / 2 - 240)),30,480,84)
   for scene in readme-widget readme-drag; do shoot "$scene" --scene=$scene; done

@@ -24,7 +24,7 @@ This needs a paid [Apple Developer Program](https://developer.apple.com/programs
 
 Only the Account Holder can create the certificate. Keep a copy of the `.p12`: anyone who has it and its password can sign software as you, and it never belongs in this repository.
 
-After the first notarized release, remove the approval steps from `README.md` and the release notes. The signature changes, so macOS may ask people once more for access to Reminders, and a connected assistant may need **Restore previous connection…** or connecting again.
+After the first notarized release, remove the approval steps from `README.md` and the release notes. The signature changes, so macOS may ask people once more for access to Reminders, and a connected assistant may need **Restore Connection** in **Settings → Assistants**, or connecting again.
 
 ## Entitlements
 
