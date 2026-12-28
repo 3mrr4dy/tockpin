@@ -10,50 +10,85 @@ permissions:
   contents: read
 
 jobs:
+  model-tests:
+    name: Model and sound tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./test.sh
+
   mac-app:
-    name: macOS app build and model tests
+    name: macOS app
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Build
         run: ./build.sh
-      - name: Model tests
-        run: ./test.sh
       - name: Package app
         run: Tools/MakeDMG.sh build/Tockpin.dmg
-      - name: Turn on animations and transparency
-        run: |
-          defaults write com.apple.universalaccess reduceMotion -bool false || true
-          defaults write com.apple.universalaccess reduceTransparency -bool false || true
-          defaults read com.apple.universalaccess || true
-      - name: In-app checks
-        run: build/Tockpin.app/Contents/MacOS/Tockpin --ui-smoke
-      - name: Motion checks
-        run: build/Tockpin.app/Contents/MacOS/Tockpin --motion-smoke
-        continue-on-error: true
-      - name: Screenshots
-        if: always()
-        run: Tools/Screenshots.sh build/shots
-      # Lets a reviewer without artifact access read the screenshots back out of the log (Tools/ShotsFromLog.py).
-      - name: Print screenshots
-        if: always() && contains(github.event.head_commit.message, '[shots]')
-        run: |
-          for f in build/shots/*.png; do
-            sips -s format jpeg -s formatOptions 70 "$f" --out build/shot.jpg >/dev/null
-            echo "SHOT-BEGIN $(basename "$f" .png)"; base64 -i build/shot.jpg -b 3000; echo "SHOT-END"
-          done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: screenshots
-          path: build/shots
-          retention-days: 14
-          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: Tockpin-macOS
           path: build/Tockpin.dmg
           retention-days: 14
+
+  checks:
+    name: In-app checks (${{ matrix.os }})
+    needs: mac-app
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tockpin-macOS
+          path: build
+      - name: Unpack
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/tockpin build/Tockpin.dmg >/dev/null
+          ditto /tmp/tockpin/Tockpin.app build/Tockpin.app
+          hdiutil detach /tmp/tockpin >/dev/null
+      - name: In-app checks
+        run: build/Tockpin.app/Contents/MacOS/Tockpin --ui-smoke
+      - name: Motion checks
+        if: always()
+        run: build/Tockpin.app/Contents/MacOS/Tockpin --motion-smoke
+        continue-on-error: true
+
+  screenshots:
+    name: Screenshots
+    needs: mac-app
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tockpin-macOS
+          path: build
+      - name: Unpack
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/tockpin build/Tockpin.dmg >/dev/null
+          ditto /tmp/tockpin/Tockpin.app build/Tockpin.app
+          hdiutil detach /tmp/tockpin >/dev/null
+      - name: Capture
+        run: Tools/Screenshots.sh build/shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/shots
+          retention-days: 14
+          if-no-files-found: warn
+      # Lets a reviewer without artifact access read the screenshots back out of the log (Tools/ShotsFromLog.py).
+      - name: Print screenshots
+        if: contains(github.event.head_commit.message, '[shots]')
+        run: |
+          for f in build/shots/*.png; do
+            sips -s format jpeg -s formatOptions 70 "$f" --out build/shot.jpg >/dev/null
+            echo "SHOT-BEGIN $(basename "$f" .png)"; base64 -i build/shot.jpg -b 3000; echo "SHOT-END"
+          done
 
   remote-mcp:
     name: Remote MCP and hosted pilot tests

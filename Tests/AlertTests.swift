@@ -12,7 +12,7 @@ func runAlertTests() throws {
 
     let answered = entry("Posted last time", dueIn: -300, alerted: true)
     let closedApp = entry("Came due while closed", dueIn: -60)
-    var ledger = Timeline(rows: [answered, closedApp])
+    var ledger = Timeline(running: [answered, closedApp])
     var log = DeliveryLog(pending: ledger.pending, fullScreen: false)
     ledger.reconcile(at: now)
     check(ledger.pending.filter { log.begin($0.id) }.map(\.id) == [closedApp.id],
@@ -38,8 +38,8 @@ func runAlertTests() throws {
     missed.clear()
     check(missed.rows.isEmpty, "seeing the list clears it")
 
-    var many = Timeline(rows: (1...9).map { entry("Timer \($0)", dueIn: Double($0) * 60) })
-    many.rows.insert(answered, at: 0)
+    var many = Timeline(running: (1...9).map { entry("Timer \($0)", dueIn: Double($0) * 60) })
+    many.add(answered)
     check(MenuContent.timers(many.active).map(\.title) == (1...8).map { "Timer \($0)" },
           "old unanswered timers never push running ones out of the menu")
     check(MenuContent.timers(Array(many.active.prefix(3))).map(\.title) == ["Timer 1", "Timer 2", "Posted last time"],
