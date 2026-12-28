@@ -16,7 +16,8 @@ shoot() {
 for scene in widget timers timer-menu composer drag editor invalid late save-failed alert alert-task history upcoming welcome menu missed missed-list missed-before; do shoot "$scene" --scene=$scene; done
 for scene in entry-arabic entry-arabic-title entry-arabic-card entry-arabic-menu; do shoot "$scene" --scene=$scene -AppleLanguages "(ar)" -AppleLocale ar_EG; done
 for scene in entry-long entry-contrast entry-frosted; do shoot "$scene" --scene=$scene; done
-for scene in widget history missed-list; do shoot "$scene-dark" --scene=$scene --dark; done
+for scene in events-empty events-list events-add-app events-add-startup; do shoot "$scene" --scene=$scene; done
+for scene in widget history missed-list events-list; do shoot "$scene-dark" --scene=$scene --dark; done
 for scene in welcome-1 welcome-2 welcome-3 settings-banner settings-error assistant-asking assistant-paired; do shoot "$scene" --scene=$scene; done
 tabs=(general widget notifications focus assistants shortcuts about)
 for i in 1 2 3 4 6 7; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done

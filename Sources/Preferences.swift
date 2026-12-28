@@ -63,10 +63,11 @@ struct Preferences: View {
 
     private let tabs = [("General", "gearshape", 61.0), ("Widget", "plus.circle", 56.0),
                         ("Notifications", "app.badge", 88.0), ("Focus", "scope", 50.0),
-                        ("Assistants", "link", 70.0), ("Shortcuts", "keyboard", 70.0), ("About", "info.circle", 53.0)]
+                        ("Assistants", "link", 70.0), ("Shortcuts", "keyboard", 70.0), ("About", "info.circle", 53.0),
+                        ("Automatic", "bolt", 70.0)]
 
-    /// Tabs keep their numbers, so a hidden one doesn't move the others.
-    private var shownTabs: [Int] { tabs.indices.filter { $0 != 4 || Features.assistants } }
+    /// Tabs keep their numbers, so a hidden or a newer one doesn't move the others.
+    private var shownTabs: [Int] { [0, 1, 2, 3, 7, 4, 5, 6].filter { $0 != 4 || Features.assistants } }
 
     private var privacyText: String {
         "Your timers and history are stored on this Mac. Apple Reminders gets your timers only if you turn on sync. " +
@@ -87,16 +88,7 @@ struct Preferences: View {
             }.background(header)
             SettingsRule()
             selectedPage.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            if let error = s.error {
-                SettingsRule()
-                HStack(spacing: 10) {
-                    Text(error).foregroundStyle(.red).font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { s.error = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain).help("Dismiss").accessibilityLabel("Dismiss message")
-                }.padding(.horizontal, 35).padding(.vertical, 10)
-            }
+            if let error = s.error { SettingsError(text: error) { s.error = nil } }
         }
         .frame(minWidth: 550, minHeight: 256)
         .background(canvas)
@@ -154,7 +146,25 @@ struct Preferences: View {
         case 4 where Features.assistants: AssistantSettings(connection: app.remoteConnection, hosted: app.hostedMac)
         case 5: shortcuts
         case 6: about
+        case 7: EventSettings(reminders: app.eventReminders, s: s, app: app, launchAtLogin: s.launchAtLogin, loginError: s.error)
         default: general
         }
+    }
+}
+
+/// A message along the bottom of a page.
+struct SettingsError: View {
+    let text: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        SettingsRule()
+        HStack(spacing: 10) {
+            Text(text).foregroundStyle(.red).font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                .buttonStyle(.plain).help("Dismiss").accessibilityLabel("Dismiss message")
+        }.padding(.horizontal, 35).padding(.vertical, 10)
     }
 }
