@@ -14,6 +14,7 @@ final class KeyPanel: NSPanel {
     let remoteConnection = RemoteConnection()
     let hostedMac = HostedMac()
     let updates = UpdateCheck()
+    var eventReminders: EventReminders!
     private var postponedRemoteURLs: [URL] = []
 
     private let hostedSetupProbe = CommandLine.arguments.contains("--hosted-setup-smoke")
@@ -90,6 +91,7 @@ final class KeyPanel: NSPanel {
             URL.applicationSupportDirectory.appendingPathComponent("Tockpin/ledger.json")
         s = TimerState(url: url, prefs: testing ? UserDefaults(suiteName: "com.amrrady.tockpin.qa")! : .standard)
         s.onChange = { [weak self] in self?.refresh() }
+        eventReminders = EventReminders(url: testing ? nil : url.deletingLastPathComponent().appendingPathComponent("event-reminders.json"))
         makeStatusItem()
         makeWidget()
         widget.alphaValue = 0
