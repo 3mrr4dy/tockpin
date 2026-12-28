@@ -32,7 +32,9 @@ enum ServerLink {
     @Published private(set) var pairingError: String?
 
     private static let service = "com.amrrady.tockpin.remote-mcp"
-    private static let account = "paired-server"
+    /// Names the current Keychain entry: missing before the first one with a name of its own, empty after Disconnect.
+    private static let accountPreference = "SelfHostedKeychainAccount"
+    private var account: String { UserDefaults.standard.string(forKey: Self.accountPreference) ?? "paired-server" }
     private let session = URLSession.withoutRedirects()
     private let relay = RelaySocket()
     private var apply: ((RemoteReminderCommand) -> RemoteReminderReply)?
@@ -69,7 +71,10 @@ enum ServerLink {
     }
 
     private func store(_ server: PairedServer) throws {
-        try SavedSecret.replace(JSONEncoder().encode(server), service: Self.service, account: Self.account)
+        let old = account, new = "server." + UUID().uuidString
+        try SavedSecret.add(JSONEncoder().encode(server), service: Self.service, account: new)
+        UserDefaults.standard.set(new, forKey: Self.accountPreference)
+        if !old.isEmpty { _ = SavedSecret.delete(service: Self.service, account: old) }
     }
 
     func start(_ apply: @escaping (RemoteReminderCommand) -> RemoteReminderReply) {
@@ -79,9 +84,9 @@ enum ServerLink {
 
     /// At launch this never waits for a Keychain dialog, which would hold up every timer until it's answered.
     func restore(interactive: Bool) {
-        guard !busy, origin == nil else { return }
+        guard !busy, origin == nil, !account.isEmpty else { return }
         do {
-            guard let data = try SavedSecret.read(service: Self.service, account: Self.account, interactive: interactive),
+            guard let data = try SavedSecret.read(service: Self.service, account: account, interactive: interactive),
                   let stored = try? JSONDecoder().decode(PairedServer.self, from: data),
                   Self.serverOrigin(stored.origin.absoluteString) != nil, Self.isSecret(stored.token)
             else { status = .notConnected; return }
@@ -96,7 +101,8 @@ enum ServerLink {
 
     func disconnect() {
         stop()
-        guard SavedSecret.delete(service: Self.service, account: Self.account) else { status = .keychainLeft; return }
+        guard SavedSecret.delete(service: Self.service, account: account) else { status = .keychainLeft; return }
+        UserDefaults.standard.set("", forKey: Self.accountPreference)
         origin = nil
         status = .notConnected
     }

@@ -13,7 +13,9 @@ hdiutil create -volname Tockpin -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$
 
 # Finder stores the window layout inside the image. The image still works without it, so a Mac where
 # Finder can't be scripted only loses the layout.
-volume=$(hdiutil attach -readwrite -noverify -noautoopen "$draft" | sed -n 's|.*\(/Volumes/.*\)|\1|p')
+attached=$(hdiutil attach -readwrite -noverify -noautoopen "$draft")
+volume=$(sed -n 's|.*\(/Volumes/.*\)|\1|p' <<< "$attached")
+device=$(awk '/^\/dev\// {print $1; exit}' <<< "$attached")
 osascript - "${volume:t}" <<'SCRIPT' || echo "::warning::Finder didn't set the disk image layout."
 on run {volumeName}
   with timeout of 60 seconds
@@ -43,7 +45,8 @@ end run
 SCRIPT
 sync
 test -s "$volume/.DS_Store" && echo "Disk image layout saved" || true
-for attempt in 1 2 3 4 5; do hdiutil detach "$volume" >/dev/null && break; [[ $attempt == 5 ]] && exit 1; sleep 2; done
+# By device: a busy image can lose its volume on the first try and still be attached.
+for attempt in 1 2 3 4 5; do hdiutil detach "$device" >/dev/null && break; [[ $attempt == 5 ]] && exit 1; sleep 2; done
 hdiutil convert "$draft" -format UDZO -ov -o "$out" >/dev/null
 rm -f "$draft"
 if [[ -n ${TOCKPIN_SIGN_IDENTITY:-} ]]; then codesign --force --timestamp --sign "$TOCKPIN_SIGN_IDENTITY" "$out"; fi

@@ -2,7 +2,8 @@ import Foundation
 import Security
 
 /// A generic password in the login keychain. Builds signed ad hoc change identity with every update, so macOS
-/// asks before a new build may read what an older one saved. Without `interactive` that question is an error, never a dialog.
+/// asks before a new build may read, change or delete what an older one saved. Only an `interactive` read shows that
+/// question; anything else fails instead. So a new value always goes under a new account name.
 enum SavedSecret {
     private static func query(_ service: String, _ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
@@ -36,11 +37,5 @@ enum SavedSecret {
     static func delete(service: String, account: String) -> Bool {
         let result = withoutDialogs { SecItemDelete(query(service, account) as CFDictionary) }
         return result == errSecSuccess || result == errSecItemNotFound
-    }
-
-    /// Saves again after an interactive read, so this build owns the item and the next launch needn't ask.
-    static func replace(_ data: Data, service: String, account: String) throws {
-        _ = delete(service: service, account: account)
-        try add(data, service: service, account: account)
     }
 }

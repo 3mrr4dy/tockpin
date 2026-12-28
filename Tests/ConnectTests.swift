@@ -80,19 +80,20 @@ private func runKeychainTests(_ check: (Bool, String) -> Void) throws {
     other.waitUntilExit()
     guard other.terminationStatus == 0 else { return print("SKIP: this Mac has no login keychain to test with") }
     // On its own thread, because a Keychain dialog would wait for an answer that never comes here.
-    final class Outcome: @unchecked Sendable { var refused = false, restored = false }
+    final class Outcome: @unchecked Sendable { var refused = false, restored = false, deleted = false }
     let outcome = Outcome(), answered = DispatchSemaphore(value: 0)
     Thread.detachNewThread {
         do { _ = try SavedSecret.read(service: service, account: account, interactive: false) } catch { outcome.refused = true }
         let own = Data("this build".utf8)
-        try? SavedSecret.replace(own, service: service, account: account)
-        outcome.restored = (try? SavedSecret.read(service: service, account: account, interactive: false)) == own
+        try? SavedSecret.add(own, service: service, account: account + ".own")
+        outcome.restored = (try? SavedSecret.read(service: service, account: account + ".own", interactive: false)) == own
+        outcome.deleted = SavedSecret.delete(service: service, account: account + ".own")
         _ = SavedSecret.delete(service: service, account: account)
         answered.signal()
     }
     let finished = answered.wait(timeout: .now() + 20) == .success
     check(finished && outcome.refused, "another build's saved key is refused without a dialog")
-    check(finished && outcome.restored, "a restored key is readable at the next launch")
+    check(finished && outcome.restored && outcome.deleted, "this build's own key is read and deleted without a dialog")
 }
 
 /// Runs the relay against a server on this machine, since the refusal code comes from URLSession's failed handshake.

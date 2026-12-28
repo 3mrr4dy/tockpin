@@ -103,7 +103,7 @@ private func hostedSecret() throws -> String {
     private static let service = "com.amrrady.tockpin.hosted-pilot"
 
     private func saveNew(_ saved: Saved) throws -> String {
-        let account = "pairing." + saved.id
+        let account = "pairing." + UUID().uuidString
         try SavedSecret.add(JSONEncoder().encode(saved), service:Self.service, account:account)
         UserDefaults.standard.set(account, forKey:Self.accountPreference)
         UserDefaults.standard.set(true, forKey:Self.skipLegacyPreference)
@@ -133,9 +133,12 @@ private func hostedSecret() throws -> String {
             guard let bytes = try SavedSecret.read(service:Self.service,account:account,interactive:interactive) else { return move(.ended) }
             let saved = try JSONDecoder().decode(Saved.self,from:bytes)
             guard saved.origin == config.origin, saved.id.matchesHostedHex, saved.token.matchesHostedHex else { return }
-            // "Allow" covers one read, so without this macOS would refuse again at the next launch.
-            if interactive { try? SavedSecret.replace(bytes,service:Self.service,account:account) }
             storedAccount = account
+            // "Allow" covers one read by this build. An entry of its own stays readable at the next launch.
+            if interactive, let own = try? saveNew(saved) {
+                _ = SavedSecret.delete(service:Self.service,account:account)
+                storedAccount = own
+            }
             connect(saved,fresh:false)
         } catch {
             storedAccount = account
