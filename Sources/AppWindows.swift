@@ -31,7 +31,11 @@ import SwiftUI
             if remembersFrames { w.setFrameAutosaveName(title) }
             all[title] = w
         }
-        if present { NSApp.activate(); w.makeKeyAndOrderFront(nil) }
+        if present {
+            if w.isMiniaturized { w.deminiaturize(nil) }
+            NSApp.activate()
+            w.makeKeyAndOrderFront(nil)
+        }
         return w
     }
 
@@ -39,8 +43,10 @@ import SwiftUI
     func reopen() -> Bool {
         if let settings, settings.isVisible || settings.isMiniaturized {
             presentSettings(settings)
-        } else if let active = all.values.first(where: { $0.isKeyWindow && $0.isVisible }) {
-            active.orderFront(nil)
+        } else if let open = all.values.first(where: { $0.isKeyWindow && $0.isVisible }) ?? all.values.first(where: { $0.isVisible || $0.isMiniaturized }) {
+            // The welcome window can sit behind another app or in the Dock, with no other sign of Tockpin.
+            if open.isMiniaturized { open.deminiaturize(nil) }
+            open.makeKeyAndOrderFront(nil)
         } else { return false }
         return true
     }
@@ -117,6 +123,11 @@ import SwiftUI
         appMenu.addItem(withTitle: "Quit Tockpin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
+        let fileItem = NSMenuItem()
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = file
+        main.addItem(fileItem)
         let editItem = NSMenuItem()
         let edit = NSMenu(title: "Edit")
         for (title, action, key) in [("Cut", #selector(NSText.cut(_:)), "x"),

@@ -7,7 +7,7 @@ struct AssistantLink: Equatable {
         case notConnected
         case preparing, pasting, approving, saving
         case connecting, confirming, connected, unconfirmed
-        case reconnecting, offline
+        case reconnecting, offline, takenOver
         case disconnecting, disconnectFailed
         case removed
         case problem(Problem)
@@ -23,7 +23,7 @@ struct AssistantLink: Equatable {
         case begin(String), browserOpened, asked(String), decided, ended, failed(Problem)
         // Approved: `fresh` was approved just now, otherwise it was saved earlier.
         case linked(String, fresh: Bool, saved: Bool)
-        case opened, seen, notSeen, gaveUp, checkAgain, lost(online: Bool), rejected
+        case opened, seen, notSeen, gaveUp, checkAgain, lost(online: Bool), takenOver, rejected
         // Leaving
         case disconnect, disconnectFailed, unlinked(Problem?)
     }
@@ -40,7 +40,7 @@ struct AssistantLink: Equatable {
     var isAsking: Bool { [.preparing, .pasting, .approving, .saving].contains(phase) }
     var isPaired: Bool {
         switch phase {
-        case .connecting, .confirming, .connected, .unconfirmed, .reconnecting, .offline, .disconnecting, .disconnectFailed: true
+        case .connecting, .confirming, .connected, .unconfirmed, .reconnecting, .offline, .takenOver, .disconnecting, .disconnectFailed: true
         default: false
         }
     }
@@ -74,6 +74,7 @@ struct AssistantLink: Equatable {
         case .checkAgain where phase == .unconfirmed: phase = .confirming
         case .lost(let online) where isPaired && phase != .disconnecting && phase != .disconnectFailed:
             phase = online ? .reconnecting : .offline
+        case .takenOver where isPaired && phase != .disconnecting && phase != .disconnectFailed: phase = .takenOver
         case .rejected where isPaired && phase != .disconnecting:
             // The service drops an approval that the browser never finished.
             phase = fresh && !confirmed ? .problem(.expired) : .removed
@@ -99,6 +100,7 @@ struct AssistantLink: Equatable {
         case .unconfirmed: "\(clientFirst) hasn’t finished connecting"
         case .reconnecting: "Reconnecting…"
         case .offline: "This Mac is offline"
+        case .takenOver: "Tockpin is connected somewhere else"
         case .disconnecting: "Disconnecting…"
         case .disconnectFailed: "Couldn’t reach the Tockpin service"
         case .removed: "The connection to \(client) was removed"
@@ -127,6 +129,7 @@ struct AssistantLink: Equatable {
         case .unconfirmed: "Check that Tockpin is added in \(client), or disconnect and connect again."
         case .reconnecting: "\(clientFirst) can’t set timers on this Mac until it’s back. Tockpin keeps trying."
         case .offline: "Tockpin reconnects by itself when the internet is back."
+        case .takenOver: "Another copy of Tockpin, on this Mac or another one, is using this connection. Quit it, then try again here."
         case .disconnectFailed: "Try again, or remove the connection from this Mac only. \(clientFirst) may still list Tockpin until you remove it there."
         case .removed: "\(clientFirst) can’t set timers on this Mac anymore. Connect again to use it."
         case .problem(let problem):
@@ -153,7 +156,7 @@ struct AssistantLink: Equatable {
         case .connecting, .connected, .offline: [.disconnect]
         case .confirming: [.openAssistant, .disconnect]
         case .unconfirmed: [.checkAgain, .openAssistant, .disconnect]
-        case .reconnecting: [.retryNow, .disconnect]
+        case .reconnecting, .takenOver: [.retryNow, .disconnect]
         case .disconnectFailed: [.disconnect, .removeHere]
         case .problem(.keychainLocked): [.restore, .connect, .dismiss]
         case .removed, .problem: [.connect, .dismiss]

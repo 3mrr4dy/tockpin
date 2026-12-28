@@ -38,8 +38,11 @@ struct RelayBackoff {
 /// Keeps one WebSocket to a Tockpin server open and answers each command that arrives.
 /// The hosted service and a self-hosted server speak the same protocol.
 @MainActor final class RelaySocket {
-    enum Event: Equatable { case opened, answering, waiting(online: Bool), rejected }
-    private enum End { case dropped(steady: Bool), rejected }
+    enum Event: Equatable { case opened, answering, waiting(online: Bool), takenOver, rejected }
+    private enum End { case dropped(steady: Bool), takenOver, rejected }
+
+    /// Why the server closes a connection when the same key connects again (DeviceRoom in device-room.mjs).
+    private static let takenOver = Data("Device reconnected".utf8)
 
     /// A connection that drops sooner than this doesn't count as recovered, so the waits keep growing.
     private static let steadySeconds = 60.0
@@ -53,6 +56,7 @@ struct RelayBackoff {
     private var monitor: NWPathMonitor?
     private var online = true
     private var wokenByNetwork = false
+    private var yielded = false
     private var report: (Event) -> Void = { _ in }
 
     func start(_ request: URLRequest, apply: @escaping (RemoteReminderCommand) -> RemoteReminderReply,
@@ -70,6 +74,13 @@ struct RelayBackoff {
                     self.stop()
                     report(.rejected)
                     return
+                case .takenOver:
+                    // Coming back by itself would cut off the other copy, which would do the same, forever.
+                    self.yielded = true
+                    report(.takenOver)
+                    while self.yielded, !Task.isCancelled { await self.rest(24 * 60 * 60) }
+                    backoff.reset()
+                    continue
                 case .dropped(let steady): if steady { backoff.reset() }
                 }
                 report(.waiting(online: self.online))
@@ -86,6 +97,7 @@ struct RelayBackoff {
         monitor?.cancel()
         monitor = nil
         online = true
+        yielded = false
         report = { _ in }
         loop?.cancel()
         loop = nil
@@ -93,7 +105,10 @@ struct RelayBackoff {
         closeSocket()
     }
 
-    func retryNow() { nap?.cancel() }
+    func retryNow() {
+        yielded = false
+        nap?.cancel()
+    }
 
     private func closeSocket() {
         checks?.cancel()
@@ -125,6 +140,7 @@ struct RelayBackoff {
     private func networkChanged(online: Bool) {
         let changed = online != self.online
         self.online = online
+        guard !yielded else { return }
         if let nap {
             guard changed else { return }
             report(.waiting(online: online))
@@ -166,6 +182,7 @@ struct RelayBackoff {
                 try await ws.send(.string(String(decoding: JSONEncoder().encode(reply), as: UTF8.self)))
             }
         } catch {}
+        if ws.closeCode == .normalClosure, ws.closeReason == Self.takenOver { return .takenOver }
         return .dropped(steady: Date().timeIntervalSince(opened) >= Self.steadySeconds)
     }
 

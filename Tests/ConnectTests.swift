@@ -31,6 +31,16 @@ func runConnectTests() throws {
     check(approvedLink(.opened, .seen, .rejected, .lost(online: true), .opened, .seen).phase == .removed,
           "a removed link stays removed until the person acts")
     check(approvedLink(.opened, .seen, .rejected, .begin("ChatGPT")).phase == .preparing, "a removed link can be connected again")
+    check(approvedLink(.opened, .seen, .takenOver).actions == [.retryNow, .disconnect] &&
+          approvedLink(.opened, .seen, .takenOver, .opened).phase == .connected, "a place taken by another copy waits for the person")
+    check(ShortcutKeys.problem(command: true, control: false, option: false, shift: false) != nil &&
+          ShortcutKeys.problem(command: false, control: false, option: true, shift: true) != nil &&
+          ShortcutKeys.problem(command: true, control: false, option: false, shift: true) == nil &&
+          ShortcutKeys.problem(command: false, control: true, option: false, shift: false) == nil,
+          "a shortcut can't take a key or a plain Command combination from other apps")
+    check(ShortcutKeys.name(code: 96, typed: "\u{F708}") == "F5" && ShortcutKeys.name(code: 8, typed: "c") == "C" &&
+          ShortcutKeys.name(code: 114, typed: "\u{F746}") == "Key 114" && ShortcutKeys.name(code: 10, typed: "") == "Key 10",
+          "every recorded key has a readable name")
     check(approvedLink(.lost(online: false), .disconnect, .lost(online: false), .disconnectFailed, .lost(online: false)).phase == .disconnectFailed,
           "the choice to remove an unreachable link stays on screen")
     check(approvedLink(.disconnect, .disconnectFailed, .unlinked(.leftOnServer)).phase == .problem(.leftOnServer),
@@ -138,6 +148,6 @@ private func runKeychainTests(_ check: (Bool, String) -> Void) throws {
                             contentContext: .init(identifier: "close", metadata: [close]), completion: .idempotent)
         }
     }
-    _ = events(contested, for: 7, until: nil)
-    check(connections == 1, "a Mac whose place was taken doesn't fight for it")
+    let contest = events(contested, for: 7, until: nil)
+    check(connections == 1 && contest == [.opened, .takenOver], "a Mac whose place was taken doesn't fight for it")
 }

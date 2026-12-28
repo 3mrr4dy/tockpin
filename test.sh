@@ -4,7 +4,7 @@ cd "${0:A:h}"
 mkdir -p build
 xcrun swiftc -module-cache-path build/ModuleCache -enable-bare-slash-regex -O \
   Sources/{Model,TimelineStore,RemoteReminder,DurationEntry,QuickGeometry,EntryMotion,WidgetVisibility,AlertGeometry,TimerReading,DragCues}.swift \
-  Sources/{DeliveryLog,MenuContent,AssistantLink,RelaySocket,UpdatesModel,SavedSecret}.swift \
+  Sources/{DeliveryLog,MenuContent,AssistantLink,RelaySocket,UpdatesModel,SavedSecret,ShortcutKeys}.swift \
   Tests/{Model,Store,Alert,Widget,Connect,Updates}Tests.swift -o build/model-tests
 ./build/model-tests
 

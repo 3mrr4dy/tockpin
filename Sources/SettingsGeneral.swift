@@ -6,9 +6,18 @@ extension TimerState {
     func setLaunchAtLogin(_ on: Bool) {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            launchAtLogin = SMAppService.mainApp.status == .enabled
-            if on, !launchAtLogin { error = "Allow Tockpin in System Settings → General → Login Items to launch it at login." }
+            checkLaunchAtLogin()
+            if on, !launchAtLogin { error = Self.loginItemBlocked }
         } catch { self.error = "Couldn’t change Launch at login: " + error.localizedDescription }
+    }
+
+    private static let loginItemBlocked = "Allow Tockpin in System Settings → General → Login Items to launch it at login."
+
+    /// Login Items in System Settings can change this too.
+    func checkLaunchAtLogin() {
+        let enabled = SMAppService.mainApp.status == .enabled
+        if launchAtLogin != enabled { launchAtLogin = enabled }
+        if enabled, error == Self.loginItemBlocked { error = nil }
     }
 }
 
@@ -36,6 +45,8 @@ extension Preferences {
                 Button("Open System Settings") { app.openSystemSettings(reminders: true) }.padding(.top, 5)
             }
         }
+        .onAppear { s.checkLaunchAtLogin() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in s.checkLaunchAtLogin() }
     }
 
     private static let project = URL(string: "https://github.com/3mrr4dy/tockpin")!
@@ -44,7 +55,6 @@ extension Preferences {
         SettingsPage(top: 22) {
             VStack(spacing: 8) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 111, height: 111)
-                    .shadow(color: .orange.opacity(0.18), radius: 22)
                 Text("Tockpin").font(.system(size: 23, weight: .bold))
                 Text("Version \(version)").font(.system(size: 15)).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity).padding(.bottom, 20)

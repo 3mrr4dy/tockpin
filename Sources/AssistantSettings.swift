@@ -45,7 +45,7 @@ struct AssistantSettings: View {
                 .interactiveDismissDisabled()
         }
         .onChange(of: connection.origin) { _, _ in form.copiedEndpoint = false }
-        .onAppear { if !hosted.available { form.showSelfHosted = true } }
+        .onAppear { if !hosted.available || connection.status == .keychainLocked { form.showSelfHosted = true } }
     }
 }
 
@@ -100,7 +100,7 @@ struct HostedCard: View {
         switch link.phase {
         case .connected: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
         case .offline: Image(systemName: "wifi.slash").foregroundStyle(.secondary)
-        case .unconfirmed, .disconnectFailed, .removed, .problem: Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
+        case .unconfirmed, .takenOver, .disconnectFailed, .removed, .problem: Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
         default: ProgressView().controlSize(.small)
         }
     }
