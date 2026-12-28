@@ -11,11 +11,11 @@ import Foundation
     init(_ state: TimerState, panelVisible: @escaping @MainActor () -> Bool) {
         state.objectWillChange.sink { [weak self, unowned state] in
             guard let self else { return }
-            if WidgetProbe.always || state.showWidget || panelVisible() { self.objectWillChange.send() } else { self.hold() }
+            if state.showWidget || panelVisible() { self.objectWillChange.send() } else { self.hold() }
         }.store(in: &subscriptions)
         // Every tick announces itself twice, first as a change of the whole object. Take that one back.
         state.$now.dropFirst().sink { [weak self, unowned state] _ in
-            if !WidgetProbe.always && !state.showWidget && !panelVisible() { self?.held -= 1 }
+            if !state.showWidget && !panelVisible() { self?.held -= 1 }
         }.store(in: &subscriptions)
         state.$showWidget.dropFirst().filter { $0 }.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -35,5 +35,3 @@ import Foundation
         }
     }
 }
-
-@MainActor enum WidgetProbe { static var always = false; static var count = 0; static func hit() { count += 1 } }

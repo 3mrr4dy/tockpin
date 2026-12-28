@@ -17,7 +17,6 @@ extension Desktop {
         s.fullTaskText = true
         s.animateWidget = true
         s.pinWidget = false
-        if CommandLine.arguments.contains("--frozen") { s.glassStyle = "Frozen Blur" }
         s.mode = .reminder
         let scene = argument("scene") ?? (argument("settings-tab") == nil ? "widget" : "settings")
         switch scene {

@@ -49,7 +49,6 @@ struct Composer: View {
         return s.elapsedClockTime ? "\(typed) has already passed today." : "Enter minutes, or a time like 1h 15m or 14:30."
     }
     var body: some View {
-        let _ = WidgetProbe.hit()
         VStack(spacing: 4) {
             glassRow
             .scaleEffect(s.widgetBounceScale)

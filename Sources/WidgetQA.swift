@@ -85,12 +85,6 @@ extension Desktop {
         check(redraws > 1, "showing the widget brings it up to date at once")
         watcher.cancel()
         s.mode = .reminder
-        setWidget(false); spin(0.5)
-        for always in [true, false] {
-            WidgetProbe.always = always; WidgetProbe.count = 0
-            for _ in 0..<5 { s.tick(); spin(0.2) }
-            print("PROBE always=\(always) hidden body evaluations in 5 ticks: \(WidgetProbe.count)")
-        }
         for row in s.timeline.active { s.finish(row) }
     }
 }
