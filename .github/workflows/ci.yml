@@ -60,7 +60,6 @@ jobs:
       - name: Motion checks
         if: always()
         run: build/Tockpin.app/Contents/MacOS/Tockpin --motion-smoke
-        continue-on-error: true
 
   screenshots:
     name: Screenshots
