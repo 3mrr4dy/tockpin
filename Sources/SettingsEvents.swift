@@ -20,6 +20,7 @@ import UniformTypeIdentifiers
     @Published private(set) var running: [NSRunningApplication] = []
     /// The switch stays in the sheet once it's on.
     @Published var offeredLogin = false
+    @Published var couldNotSave = false
     /// Until then the choice follows the event.
     private var pickedFrequency = false
 
@@ -69,19 +70,18 @@ import UniformTypeIdentifiers
     }
 
     var row: EventReminder? {
-        let title = EntryText.oneLine(title).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, let trigger, let delay else { return nil }
+        guard hasTitle, let trigger, let delay else { return nil }
         var row = original ?? EventReminder(title: title, trigger: trigger)
-        // A new event may still start it today.
-        if row.trigger != trigger { row.lastStarted = nil }
         row.title = title; row.trigger = trigger; row.delay = delay; row.frequency = frequency
         return row
     }
 
+    private var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     /// Why it can't be saved yet.
     var missing: String? {
-        if delay == nil { return "Enter 1 minute to 24 hours, like 30 or 1h 30m." }
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write what it should say." }
+        if delay == nil { return "Enter whole minutes under 24 hours, like 30 or 1h 30m." }
+        if !hasTitle { return "Write what it should say." }
         return trigger == nil ? "Choose an app." : nil
     }
 
@@ -156,7 +156,7 @@ struct EventSettings: View {
             if let error = reminders.error { SettingsError(text: error) { reminders.error = nil } }
         }
         .sheet(item: $ui.draft) { draft in
-            EventEditor(draft: draft, s: s, launchAtLogin: launchAtLogin, loginError: loginError) { save($0) }
+            EventEditor(draft: draft, reminders: reminders, s: s, launchAtLogin: launchAtLogin, loginError: loginError)
         }
         .alert("Delete “\(ui.deleting?.title ?? "")”?", isPresented: Binding(get: { ui.deleting != nil }, set: { if !$0 { ui.deleting = nil } }),
                presenting: ui.deleting) { row in
@@ -168,17 +168,6 @@ struct EventSettings: View {
         .onChange(of: reminders.rows.count) { old, new in if new > old { app.appWindows.fitSettingsPage(7, onlyGrowing: true) } }
         .onAppear { s.checkLaunchAtLogin() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in s.checkLaunchAtLogin() }
-    }
-
-    /// It may have started a timer while the sheet was open.
-    private func save(_ edited: EventReminder) {
-        var row = edited
-        if let current = reminders.rows.first(where: { $0.id == row.id }) {
-            row.isOn = current.isOn
-            row.lastTimer = current.lastTimer
-            if row.trigger == current.trigger { row.lastStarted = current.lastStarted }
-        }
-        reminders.save(row)
     }
 
     private func reminder(_ row: EventReminder) -> some View {
@@ -255,10 +244,10 @@ private struct EventIcon: View {
 
 private struct EventEditor: View {
     @ObservedObject var draft: EventDraft
+    @ObservedObject var reminders: EventReminders
     let s: TimerState
     let launchAtLogin: Bool
     let loginError: String?
-    let save: (EventReminder) -> Void
     @Environment(\.dismiss) private var dismiss
     private enum Field { case title, time }
     @FocusState private var focus: Field?
@@ -302,13 +291,14 @@ private struct EventEditor: View {
                             [("Every time", .everyTime), ("Once a day", .oncePerDay)], width: 180)
             }
             HStack(spacing: 8) {
-                SettingsHint(draft.missing ?? "")
+                if draft.couldNotSave, let error = reminders.error {
+                    Text(error).foregroundStyle(.red).font(.caption).fixedSize(horizontal: false, vertical: true)
+                } else { SettingsHint(draft.missing ?? "") }
                 Spacer(minLength: 8)
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     guard let row = draft.row else { return }
-                    save(row)
-                    dismiss()
+                    if reminders.save(row) { dismiss() } else { draft.couldNotSave = true }
                 }.keyboardShortcut(.defaultAction).disabled(draft.row == nil)
             }.padding(.top, 14)
         }
