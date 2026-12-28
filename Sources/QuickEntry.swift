@@ -1,6 +1,16 @@
 import AppKit
 import SwiftUI
 
+/// The side the title field starts from. Changing it on a field that is being edited ends the editing,
+/// so it waits for the focus to leave; until then the text editor itself is aligned.
+private final class TitleSide: ObservableObject {
+    private var trailing = false
+    func alignment(rightToLeft: Bool, editing: Bool) -> TextAlignment {
+        if !editing { trailing = rightToLeft }
+        return trailing ? .trailing : .leading
+    }
+}
+
 /// The entry pill: a preset that stretches with its grip, or the duration and title fields.
 struct QuickEntry: View {
     @ObservedObject var updates: WidgetUpdates
@@ -10,6 +20,7 @@ struct QuickEntry: View {
     let transition: Animation?
     let submit: () -> Void
     @Environment(\.colorSchemeContrast) private var contrast
+    @StateObject private var titleSide = TitleSide()
 
     private var dueTime: String {
         Due.parse(s.draftTime, now: s.now)?.formatted(date: .omitted, time: .shortened) ?? ""
@@ -112,10 +123,11 @@ struct QuickEntry: View {
             if s.composerEditing {
                 TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { typed in
                     s.draftTitle = EntryText.oneLine(typed)
-                    if s.draftTitle != typed { correctEditor(.label) }
+                    correctEditor(.label)
                 }))
                     .font(.system(size: 13, weight: .medium)).textFieldStyle(.plain)
-                    .multilineTextAlignment(EntryText.readsRightToLeft(s.draftTitle) ? .trailing : .leading)
+                    .multilineTextAlignment(titleSide.alignment(rightToLeft: EntryText.readsRightToLeft(s.draftTitle),
+                                                                editing: focus.wrappedValue == .label))
                     .modifier(FieldOnGlass(style: s.glassStyle))
                     .focused(focus, equals: .label)
                     .accessibilityLabel("Title")
@@ -204,7 +216,12 @@ struct QuickEntry: View {
         DispatchQueue.main.async {
             let text = field == .time ? s.draftTime : s.draftTitle
             guard focus.wrappedValue == field, let editor = app.widget.firstResponder as? NSTextView,
-                  !editor.hasMarkedText(), editor.string != text else { return }
+                  !editor.hasMarkedText() else { return }
+            if field == .label {
+                let side: NSTextAlignment = EntryText.readsRightToLeft(text) ? .right : .left
+                if editor.alignment != side { editor.alignment = side }
+            }
+            guard editor.string != text else { return }
             let afterCaret = (editor.string as NSString).length - NSMaxRange(editor.selectedRange())
             editor.string = text
             editor.setSelectedRange(NSRange(location: max(0, (text as NSString).length - afterCaret), length: 0))

@@ -112,6 +112,7 @@ extension Desktop {
             check(s.timeline.history.first?.id == first?.id && s.timeline.history.first?.cancelled == true,
                   "a reminder can be stopped from its menu with the keyboard")
             check(timerMenuWindow == nil, "the menu closes once it has stopped the timer")
+            print("Key window after the menu: \(NSApp.keyWindow?.className ?? "none"), app active \(NSApp.isActive)")
             check(widget.isKeyWindow, "the widget has the keyboard again after its menu stops a timer")
         } else { check(false, "Command-1 opens the first timer's menu") }
 
@@ -130,7 +131,7 @@ extension Desktop {
         press("\t", code: 48, in: widget)
         spin(0.2)
         type("اتصل"); type(" Sara")
-        print("Entry: \(s.draftTime)|\(s.draftTitle)|\(fieldEditor?.string ?? "no editor")|key \(widget.isKeyWindow)|align \(fieldEditor?.alignment.rawValue ?? -1)")
+        print("Entry: \(s.draftTime)|\(s.draftTitle)|\(fieldEditor?.string ?? "no editor")|key \(widget.isKeyWindow), app active \(NSApp.isActive)|align \(fieldEditor?.alignment.rawValue ?? -1)")
         check(s.draftTitle == "اتصل Sara" && fieldEditor?.string == s.draftTitle, "Tab reaches the title, and typing Arabic keeps the caret")
         type("\nغدا")
         check(s.draftTitle == "اتصل Sara غدا" && fieldEditor?.string == s.draftTitle, "pasted lines join into one")
