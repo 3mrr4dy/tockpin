@@ -8,7 +8,7 @@ import UserNotifications
 enum ComposerField: Equatable { case title, duration }
 
 @MainActor final class TimerState: ObservableObject {
-    @Published var timeline: Timeline
+    @Published var timeline: Timeline { didSet { widgetRings = Self.rings(timeline) } }
     @Published var now = Date()
     @Published var error: String?
     @Published var mode: Kind
@@ -62,8 +62,23 @@ enum ComposerField: Equatable { case title, duration }
         if composerEditing { return QuickGeometry.editorWidth(for: draftTime) }
         return QuickGeometry.composerWidth(progress: scrubProgress ?? Double(draftMinutes), editing: false)
     }
-    var activeWidgetRings: [Entry] { Array(timeline.active.filter { !$0.alerted || $0.kind == .task }.prefix(5)) }
-    var widgetRings: [Entry] { activeWidgetRings }
+    /// Read many times per frame, so it is worked out when the timers change.
+    private(set) var widgetRings: [Entry] = []
+    var activeWidgetRings: [Entry] { widgetRings }
+    private static func rings(_ timeline: Timeline) -> [Entry] {
+        Array(timeline.active.filter { !$0.alerted || $0.kind == .task }.prefix(5))
+    }
+    private struct Label: Hashable { let text: String, size: CGFloat, weight: CGFloat, digits: Bool }
+    private var labelWidths: [Label: CGFloat] = [:]
+    private func width(of text: String, size: CGFloat, weight: NSFont.Weight, digits: Bool = false) -> CGFloat {
+        let label = Label(text: text, size: size, weight: weight.rawValue, digits: digits)
+        if let known = labelWidths[label] { return known }
+        let font = digits ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
+        let width = (text as NSString).size(withAttributes: [.font: font]).width
+        if labelWidths.count >= 200 { labelWidths.removeAll(keepingCapacity: true) }
+        labelWidths[label] = width
+        return width
+    }
     private var expandedTask: UUID? {
         guard focusMode && fullTaskText else { return nil }
         return widgetRings.first(where: { $0.kind == .task })?.id
@@ -75,18 +90,15 @@ enum ComposerField: Equatable { case title, duration }
         return "\(value) min"
     }
     func taskCardWidth(_ row: Entry) -> CGFloat {
-        let title = (row.title as NSString).size(withAttributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .regular)
-        ]).width
-        let badge = (taskCardCaption(row) as NSString).size(withAttributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium)
-        ]).width
+        let title = width(of: row.title, size: 12, weight: .regular)
+        let badge = width(of: taskCardCaption(row), size: 12, weight: .medium)
         let insets = QuickGeometry.taskCardLeading + QuickGeometry.taskCardTrailing
             + QuickGeometry.taskCardSpacing + 2 * QuickGeometry.taskBadgeHorizontal
         return min(QuickGeometry.maxTaskCardWidth, ceil(title) + ceil(badge) + insets)
     }
     var entryWidths: [CGFloat] {
-        widgetRings.map { showsTaskCard($0) ? taskCardWidth($0) : QuickGeometry.ring }
+        let expanded = expandedTask
+        return widgetRings.map { $0.id == expanded ? taskCardWidth($0) : QuickGeometry.ring }
     }
     var showsEntryControl: Bool { composerOpen || widgetRings.isEmpty || showingSavedPreview }
     var widgetWidth: CGFloat {
@@ -103,9 +115,8 @@ enum ComposerField: Equatable { case title, duration }
         return QuickGeometry.entryOffset(index: index, widths: entryWidths, composer: composerOpen ? composerWidth : nil, control: showsEntryControl)
     }
     func hoverWidth(_ row: Entry) -> CGFloat {
-        let title = (row.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width
-        let time = (row.dueAt.formatted(date: .omitted, time: .shortened) as NSString)
-            .size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)]).width
+        let title = width(of: row.title, size: 11, weight: .medium)
+        let time = width(of: row.dueAt.formatted(date: .omitted, time: .shortened), size: 10, weight: .semibold, digits: true)
         return min(245, max(82, ceil(title + time + 36)))
     }
     @Published var hoverEntry: UUID?
@@ -145,11 +156,12 @@ enum ComposerField: Equatable { case title, duration }
         didSet { prefs.set(collapseOnFocusLoss, forKey: "collapseOnFocusLoss") }
     }
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    private let store: TimelineStore
     private var canWrite = true
     private var inFlight = Set<UUID>()
 
     init(url: URL, prefs: UserDefaults) {
-        self.url = url; self.prefs = prefs
+        self.url = url; self.prefs = prefs; store = TimelineStore(url: url)
         let detectedGlass: String
         if #available(macOS 26.0, *) { detectedGlass = "Liquid Glass" } else { detectedGlass = "Frozen Blur" }
         prefs.register(defaults: ["sound": true, "fullScreen": true, "sync": false, "desktopPinned": false, "tint": "Violet", "opacity": 1.0, "glassStyle": detectedGlass, "animateWidget": true, "widgetBounce": true, "autoClose": true, "focusMode": true, "fullTaskText": true, "audioHaptics": true, "taskAlertSound": true, "dragSounds": true, "idleHideSeconds": 5,
@@ -178,8 +190,9 @@ enum ComposerField: Equatable { case title, duration }
         widgetPlacement = prefs.string(forKey: "widgetPlacement") ?? "Custom"
         settingsPreferredDisplay = UInt32(clamping: prefs.integer(forKey: "widgetPreferredDisplay"))
         fastReminderMinutes = FastReminderPresets.restore(prefs.array(forKey: "fastReminderMinutes") as? [Int])
-        do { timeline = try Timeline.load(from: url) }
+        do { timeline = try store.load() }
         catch { timeline = Timeline(); canWrite = false; self.error = "Could not read timer history. The original file was kept." }
+        widgetRings = Self.rings(timeline)
     }
     func setFastReminderMinutes(_ minutes: Int, index: Int) {
         guard fastReminderMinutes.indices.contains(index), FastReminderPresets.isValid(minutes),
@@ -191,10 +204,13 @@ enum ComposerField: Equatable { case title, duration }
     }
     var color: Color { switch tint { case "Blue": .blue; case "Green": .green; case "Orange": .orange; default: .purple } }
     func change(notify: Bool = true, _ body: (inout Timeline) -> Void) {
-        guard canWrite else { return }
+        guard canWrite else {
+            error = "Nothing was changed, because your saved timers could not be read. The original file was kept."
+            return
+        }
         var next = timeline; body(&next)
         do {
-            try next.save(to: url)
+            try store.save(&next)
             timeline = next
             if notify { onChange?() }
         }
@@ -202,8 +218,14 @@ enum ComposerField: Equatable { case title, duration }
     }
     func tick() {
         now = Date()
-        guard timeline.active.contains(where: { !$0.alerted && $0.dueAt <= now }) else { onChange?(); return }
-        change { _ = $0.reconcile(at: now) }
+        if timeline.running.contains(where: { !$0.alerted && $0.dueAt <= now }) {
+            var next = timeline; next.reconcile(at: now)
+            // The alert is shown even when it can't be saved; the next save includes it.
+            do { try store.save(&next) }
+            catch { self.error = "Could not save: \(error.localizedDescription)" }
+            timeline = next
+        }
+        onChange?()
     }
     @discardableResult
     func create(_ title: String, due: Date, kind: Kind? = nil, keepComposer: Bool = false) -> Bool {
@@ -211,7 +233,10 @@ enum ComposerField: Equatable { case title, duration }
         let creationTime = Date()
         var item: Entry?
         change(notify: false) { item = $0.add(title, kind, due: due, now: creationTime) }
-        guard let item, timeline.rows.contains(item) else { return false }
+        guard let item, timeline.running.contains(item) else {
+            error = "The timer was not started. \(error ?? "")"
+            return false
+        }
         now = creationTime
         if sync { syncEntry(item.id, mayCreate: true) }
         if !keepComposer {
@@ -227,7 +252,7 @@ enum ComposerField: Equatable { case title, duration }
         guard modified else { return reply }
         guard canWrite else { return .rejecting(command.id) }
         do {
-            try updated.save(to: url)
+            try store.save(&updated)
             timeline = updated
         } catch {
             self.error = "Could not save: \(error.localizedDescription)"
@@ -288,7 +313,7 @@ enum ComposerField: Equatable { case title, duration }
                 guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
                     sync = false; error = "Apple Reminders access is no longer available."; return
                 }
-                guard let current = timeline.rows.first(where: { $0.id == id }) else { return }
+                guard let current = timeline.entry(id) else { return }
                 let old = current.reminderID.flatMap { eventStore.calendarItem(withIdentifier: $0) as? EKReminder }
                 if current.cancelled { if let old { try eventStore.remove(old, commit: true) }; return }
                 if current.endedAt != nil {

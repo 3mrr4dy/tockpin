@@ -1,16 +1,55 @@
 import AppKit
+import Combine
 import SwiftUI
 
-private final class RecordsUI: ObservableObject {
+/// What the window shows, worked out when the timers, filter or search change and not on every clock tick.
+@MainActor private final class RecordsUI: ObservableObject {
+    struct Day: Identifiable { let id: Date; let entries: [Entry] }
+    struct Shown {
+        var rows: [Entry] = []
+        var history = true
+        var filter: Kind?
+        var query = ""
+        var canClear = false
+        var days: [Day] = []
+    }
     @Published var hovered: UUID?
     @Published var confirmClear = false
+    @Published private(set) var shown = Shown()
+    private var feed: AnyCancellable?
+
+    init(_ s: TimerState) {
+        feed = Publishers.CombineLatest4(s.$timeline, s.$showHistory, s.$historyFilter, s.$historyQuery)
+            .sink { [weak self] in self?.show($0, history: $1, filter: $2, query: $3) }
+    }
+    private func show(_ timeline: Timeline, history: Bool, filter: Kind?, query: String) {
+        let rows = history ? timeline.history : timeline.active
+        let canClear = !timeline.history.isEmpty
+        // Finishing a timer must not regroup Upcoming's unchanged rows, nor a snooze the whole history.
+        guard feed == nil || rows != shown.rows || history != shown.history || filter != shown.filter
+                || query != shown.query || canClear != shown.canClear else { return }
+        let groups = Dictionary(grouping: timeline.records(history: history, kind: filter, query: query)) {
+            Calendar.current.startOfDay(for: $0.endedAt ?? $0.dueAt)
+        }
+        let days = groups.sorted { history ? $0.key > $1.key : $0.key < $1.key }.map { Day(id: $0.key, entries: $0.value) }
+        shown = Shown(rows: rows, history: history, filter: filter, query: query, canClear: canClear, days: days)
+    }
+}
+
+private struct Countdown: View {
+    @ObservedObject var s: TimerState
+    let row: Entry
+    var body: some View { Text(row.alerted ? "Due" : s.countdown(row)) }
 }
 
 struct Records: View {
-    @StateObject private var ui = RecordsUI()
+    @StateObject private var ui: RecordsUI
     @Environment(\.colorScheme) private var scheme
-    @ObservedObject var s: TimerState
-    private struct Day: Identifiable { let id: Date; let entries: [Entry] }
+    let s: TimerState
+    init(s: TimerState) {
+        self.s = s
+        _ui = StateObject(wrappedValue: RecordsUI(s))
+    }
     private let accent = Color(red: 0.17, green: 0.46, blue: 1)
     private var canvas: Color { scheme == .dark ? Color(white: 0.118) : Color(nsColor: .windowBackgroundColor) }
     private var rowPlate: Color { scheme == .dark ? Color(white: 0.157) : Color.primary.opacity(0.045) }
@@ -21,24 +60,12 @@ struct Records: View {
         return date
     }()
 
-    private var filtered: [Entry] {
-        s.timeline.records(history: s.showHistory, kind: s.historyFilter, query: s.historyQuery)
-    }
-
-    private var days: [Day] {
-        let groups = Dictionary(grouping: filtered) { row in
-            Calendar.current.startOfDay(for: s.showHistory ? (row.endedAt ?? row.dueAt) : row.dueAt)
-        }
-        return groups.sorted { s.showHistory ? $0.key > $1.key : $0.key < $1.key }
-            .map { Day(id: $0.key, entries: $0.value) }
-    }
-
     private var empty: (String, String) {
-        if !s.historyQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !ui.shown.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return ("No Results", "Try a different search term.")
         }
-        if !s.showHistory { return ("Nothing Scheduled", "New timers will appear here.") }
-        switch s.historyFilter {
+        if !ui.shown.history { return ("Nothing Scheduled", "New timers will appear here.") }
+        switch ui.shown.filter {
         case .reminder: return ("No Reminders", "Your reminders will appear here.")
         case .task: return ("No Tasks", "Your tasks will appear here.")
         case nil: return ("No History", "Your timers will appear here.")
@@ -48,13 +75,13 @@ struct Records: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            if filtered.isEmpty {
-                ContentUnavailableView(empty.0, systemImage: s.historyQuery.isEmpty ? "clock" : "magnifyingglass",
+            if ui.shown.days.isEmpty {
+                ContentUnavailableView(empty.0, systemImage: ui.shown.query.isEmpty ? "clock" : "magnifyingglass",
                                        description: Text(empty.1)).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 23) {
-                        ForEach(days) { day in
+                        ForEach(ui.shown.days) { day in
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(Self.dayLabel.string(from: day.id))
                                     .font(.system(size: 11.5, weight: .semibold))
@@ -79,21 +106,22 @@ struct Records: View {
             Text("This permanently removes completed and cancelled timers from History. Running timers are kept.")
         }
         .onDeleteCommand {
-            if let itemID = ui.hovered, let row = filtered.first(where: { $0.id == itemID }), row.endedAt != nil {
-                s.change { $0.removeHistory(row.id) }; self.ui.hovered = nil
+            if let itemID = ui.hovered, ui.shown.history,
+               ui.shown.days.contains(where: { $0.entries.contains { $0.id == itemID } }) {
+                s.change { $0.removeHistory(itemID) }; self.ui.hovered = nil
             }
         }
     }
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Text(s.showHistory ? "History" : "Upcoming").font(.system(size: 17, weight: .semibold))
+            Text(ui.shown.history ? "History" : "Upcoming").font(.system(size: 17, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Menu {
-                Toggle("Show Upcoming", isOn: Binding(get: { !s.showHistory }, set: { s.showHistory = !$0; ui.hovered = nil }))
+                Toggle("Show Upcoming", isOn: Binding(get: { !ui.shown.history }, set: { s.showHistory = !$0; ui.hovered = nil }))
                 Divider()
                 Button("Delete All History", role: .destructive) { ui.confirmClear = true }
-                    .disabled(s.timeline.history.isEmpty)
+                    .disabled(!ui.shown.canClear)
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "ellipsis.circle").font(.system(size: 13))
@@ -106,11 +134,11 @@ struct Records: View {
     }
 
     private var filters: some View {
-        let categories: [(String, Kind?)] = [(s.showHistory ? "All History" : "All Upcoming", nil), ("Tasks", .task), ("Reminders", .reminder)]
+        let categories: [(String, Kind?)] = [(ui.shown.history ? "All History" : "All Upcoming", nil), ("Tasks", .task), ("Reminders", .reminder)]
         return HStack(spacing: 1) {
             ForEach(categories.indices, id: \.self) { index in
                 let category = categories[index]
-                let selected = s.historyFilter == category.1
+                let selected = ui.shown.filter == category.1
                 Button { s.historyFilter = category.1; ui.hovered = nil } label: {
                     Text(category.0).font(.system(size: 12, weight: .medium)).lineLimit(1)
                         .foregroundStyle(selected ? Color.white : Color.primary)
@@ -131,9 +159,9 @@ struct Records: View {
             Divider()
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(s.showHistory ? "Search History" : "Search Upcoming", text: $s.historyQuery)
+                TextField(ui.shown.history ? "Search History" : "Search Upcoming", text: Binding(get: { ui.shown.query }, set: { s.historyQuery = $0 }))
                     .textFieldStyle(.plain).font(.system(size: 13))
-                if !s.historyQuery.isEmpty {
+                if !ui.shown.query.isEmpty {
                     Button { s.historyQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).accessibilityLabel("Clear Search")
                 }
@@ -160,7 +188,7 @@ struct Records: View {
                 }.buttonStyle(.plain).opacity(ui.hovered == row.id ? 1 : 0)
                  .allowsHitTesting(ui.hovered == row.id).accessibilityLabel("Delete this item")
             } else {
-                Text(row.alerted ? "Due" : s.countdown(row)).monospacedDigit().font(.caption).foregroundStyle(.secondary)
+                Countdown(s: s, row: row).monospacedDigit().font(.caption).foregroundStyle(.secondary)
                 Menu {
                     Button("+1 min") { s.extend(row, by: 1) }
                     Button("+10 min") { s.extend(row, by: 10) }

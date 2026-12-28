@@ -16,40 +16,69 @@ struct Entry: Codable, Identifiable, Equatable {
     var cancelled = false
     var reminderID: String?
 }
-struct Timeline: Codable {
-    var rows: [Entry] = []
-    var active: [Entry] { rows.filter { $0.endedAt == nil }.sorted { $0.dueAt < $1.dueAt } }
-    var history: [Entry] { rows.filter { $0.endedAt != nil }.sorted { ($0.endedAt ?? .distantPast) > ($1.endedAt ?? .distantPast) } }
-    var lastCancellableReminder: Entry? { rows.last { $0.kind == .reminder && $0.endedAt == nil && !$0.alerted } }
+struct Timeline {
+    /// In the order they were added.
+    private(set) var running: [Entry] = []
+    /// Newest first. Apart from `running` because it only grows, while the clock reads the running rows every second.
+    private(set) var history: [Entry] = []
+    /// History lines that could not be read. They go back to disk as they were found.
+    private(set) var damaged: [Data] = []
+    // What the store still has to write: rows to append, or a history that must be written again.
+    private(set) var unsavedHistory: [Entry] = []
+    private(set) var historyEdited = false
+
+    init(running: [Entry] = [], history: [Entry] = [], damaged: [Data] = []) {
+        self.running = running; self.history = history.sorted(by: Self.newerFirst); self.damaged = damaged
+    }
+    private static func newerFirst(_ a: Entry, _ b: Entry) -> Bool {
+        let x = a.endedAt ?? .distantPast, y = b.endedAt ?? .distantPast
+        return x == y ? a.createdAt < b.createdAt : x > y
+    }
+    var rows: [Entry] { history.reversed() + running }
+    var active: [Entry] { running.sorted { $0.dueAt < $1.dueAt } }
+    var lastCancellableReminder: Entry? { running.last { $0.kind == .reminder && !$0.alerted } }
     var pending: [Entry] { active.filter(\.alerted) }
     var statusEntry: Entry? {
         let entries = active
         // An overdue task may remain visible, but it isn't the next countdown.
         return entries.first { !$0.alerted } ?? entries.first { $0.kind == .task }
     }
+    func entry(_ id: UUID) -> Entry? {
+        running.first { $0.id == id } ?? history.first { $0.id == id }
+    }
     mutating func add(_ title: String, _ kind: Kind, due: Date, now: Date = Date()) -> Entry {
         let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let row = Entry(title: label.isEmpty ? "Tockpin Timer" : label, kind: kind, createdAt: now, dueAt: due)
-        rows.append(row)
+        add(row)
         return row
     }
+    mutating func add(_ row: Entry) { running.append(row) }
     @discardableResult mutating func reconcile(at now: Date = Date()) -> Bool {
         var changed = false
-        for i in rows.indices where rows[i].endedAt == nil && !rows[i].alerted && rows[i].dueAt <= now {
-            rows[i].alerted = true; changed = true
+        for i in running.indices where !running[i].alerted && running[i].dueAt <= now {
+            running[i].alerted = true; changed = true
         }
         return changed
     }
     mutating func extend(_ id: UUID, seconds: Double, now: Date = Date()) {
-        guard let i = rows.firstIndex(where: { $0.id == id && $0.endedAt == nil }) else { return }
-        rows[i].dueAt = max(now, rows[i].dueAt).addingTimeInterval(seconds); rows[i].alerted = false
+        guard let i = running.firstIndex(where: { $0.id == id }) else { return }
+        running[i].dueAt = max(now, running[i].dueAt).addingTimeInterval(seconds); running[i].alerted = false
     }
     mutating func finish(_ id: UUID, cancelled: Bool = false, now: Date = Date()) {
-        guard let i = rows.firstIndex(where: { $0.id == id && $0.endedAt == nil }) else { return }
-        rows[i].endedAt = now; rows[i].cancelled = cancelled; rows[i].alerted = false
+        guard let i = running.firstIndex(where: { $0.id == id }) else { return }
+        var row = running.remove(at: i)
+        row.endedAt = now; row.cancelled = cancelled; row.alerted = false
+        history.insert(row, at: history.firstIndex { Self.newerFirst(row, $0) } ?? history.endIndex)
+        unsavedHistory.append(row)
     }
     mutating func removeHistory(_ id: UUID? = nil) {
-        rows.removeAll { $0.endedAt != nil && (id == nil || $0.id == id) }
+        if let id {
+            guard let i = history.firstIndex(where: { $0.id == id }) else { return }
+            history.remove(at: i)
+        } else {
+            history = []; damaged = []
+        }
+        historyEdited = true
     }
     func records(history: Bool, kind: Kind?, query: String) -> [Entry] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,17 +87,10 @@ struct Timeline: Codable {
         }
     }
     mutating func setSyncID(_ id: UUID, _ syncID: String?) {
-        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
-        rows[i].reminderID = syncID
+        if let i = running.firstIndex(where: { $0.id == id }) { running[i].reminderID = syncID }
+        else if let i = history.firstIndex(where: { $0.id == id }) { history[i].reminderID = syncID; historyEdited = true }
     }
-    func save(to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
-    }
-    static func load(from url: URL) throws -> Timeline {
-        do { return try JSONDecoder().decode(Timeline.self, from: Data(contentsOf: url)) }
-        catch let e as CocoaError where e.code == .fileReadNoSuchFile { return Timeline() }
-    }
+    mutating func markSaved() { unsavedHistory = []; historyEdited = false }
 }
 enum AlertSoundChoice: Equatable {
     case silent, pong, notification, task
@@ -117,6 +139,23 @@ enum Due {
                   calendar.isDate(date, inSameDayAs: now) else { return .invalid }
             return date > now ? .future(date) : .elapsed
         }
+        // "1h 15m", "1.5h", "90s"; "1h 15" can only mean minutes.
+        let units = s.wholeMatch(of: /[0-9.]+\s*h\s*[0-9]+/) == nil ? s : s + "m"
+        if let m = units.wholeMatch(of: /(?:([0-9]+(?:\.[0-9]+)?)\s*h)?\s*(?:([0-9]+(?:\.[0-9]+)?)\s*m)?\s*(?:([0-9]+)\s*s)?/) {
+            func amount(_ text: Substring?) -> Double { text.flatMap { Double($0) } ?? 0 }
+            let seconds = amount(m.1) * 3600 + amount(m.2) * 60 + amount(m.3)
+            return seconds >= 1 && seconds <= 86_400 ? .future(now.addingTimeInterval(seconds)) : .invalid
+        }
         return .invalid
+    }
+    /// Text that is, or may still become, a time `resolve` reads. Letters may stand alone so a number can be retyped.
+    static func allowsPartial(_ input: String) -> Bool {
+        let s = input.lowercased()
+        guard s.count <= 9 else { return false }
+        if s.contains(":") { return s.wholeMatch(of: /[ ]*[0-9]{1,2}:[0-9]{0,2}[ ]*[ap]?m?[ ]*/) != nil }
+        guard s.allSatisfy({ "0123456789hmsap. ".contains($0) }), s.filter({ $0 == "." }).count <= 1,
+              s.firstMatch(of: /[0-9]{4}/) == nil else { return false }
+        let letters = s.filter(\.isLetter), used = Set(letters)
+        return used.count == letters.count && ["hms", "am", "pm"].contains { used.isSubset(of: $0) }
     }
 }

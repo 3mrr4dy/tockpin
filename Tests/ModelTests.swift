@@ -252,12 +252,11 @@ import CoreGraphics
         let b = t.add("  Check the kettle ", .reminder, due: now + 60, now: now)
         let a = t.add("", .task, due: now + 30, now: now)
         check(t.active.map(\.id) == [a.id, b.id] && a.title == "Tockpin Timer" && b.title == "Check the kettle", "chronological, trimmed, and default titles")
-        let newest = t.add("Last added", .reminder, due: now + 270, now: now + 1)
-        check(t.lastCancellableReminder?.id == newest.id, "undo targets the newest running reminder, not a task or next deadline")
         var undo = t
+        let newest = undo.add("Last added", .reminder, due: now + 270, now: now + 1)
+        check(undo.lastCancellableReminder?.id == newest.id, "undo targets the newest running reminder, not a task or next deadline")
         undo.finish(newest.id, cancelled: true, now: now + 2)
         check(undo.lastCancellableReminder?.id == b.id && undo.active.contains(a), "undo leaves tasks and other reminders untouched")
-        t.rows.removeLast()
         check(!t.reconcile(at: now + 29), "no early notification")
         var statusSelection = t
         statusSelection.reconcile(at: now + 30)
@@ -282,13 +281,7 @@ import CoreGraphics
         check(cleaning.history.map(\.id) == [a.id] && cleaning.active == [live], "delete one history item cannot remove a live timer")
         cleaning.removeHistory()
         check(cleaning.history.isEmpty && cleaning.active == [live], "clear history preserves active timers")
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("Tockpin-model-\(UUID())/test.json")
-        defer { try? FileManager.default.removeItem(at: temp.deletingLastPathComponent()) }
-        let empty = try Timeline.load(from: temp)
-        check(empty.rows.isEmpty, "fresh storage")
-        try t.save(to: temp)
-        let read = try Timeline.load(from: temp)
-        check(read.rows == t.rows && read.history.last?.reminderID == "sample-id", "persist timers and reminder linkage")
         try runAlertTests()
+        try runStoreTests()
     }
 }
