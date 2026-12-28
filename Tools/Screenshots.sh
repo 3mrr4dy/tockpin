@@ -28,5 +28,4 @@ if (( $#size == 2 )); then
   region=(-R 0,30,$size[1],$((size[2] - 30))); shoot readme-alert --scene=readme-alert
   region=(-R $((size[1] - 324)),0,324,404); shoot readme-menu --scene=readme-menu
 fi
-for f in "$out"/readme-*.png; do echo "SHOT-BEGIN $(basename "$f" .png)-png"; base64 -i "$f" -b 3000; echo "SHOT-END"; done # TEMP
 ls "$out"
