@@ -3,6 +3,7 @@ import AppKit
 extension Desktop {
     /// Run by runSmoke, with no timers active.
     func runEventSmoke(_ check: (Bool, String) -> Void) {
+        if ProcessInfo.processInfo.environment["CI"] != nil { liveProbe() }
         let app = "com.example.qa"
         let now = EventReminder(title: "QA right away", trigger: .opensApp(id: app, name: "QA"))
         let later = EventReminder(title: "QA later", trigger: .startsUp, delay: 30, kind: .task)
@@ -63,5 +64,30 @@ extension Desktop {
               !EventWatcher.startedUp("b", s.prefs), "only the first launch after the Mac started counts as turning it on")
         check(!EventWatcher.startedUp(s.prefs) || s.prefs.string(forKey: "bootSession")?.count == 36, "the Mac's start can be read")
         s.prefs.set(last, forKey: "bootSession")
+    }
+}
+
+extension Desktop {
+    func liveProbe() {
+        let w = EventWatcher(), t0 = Date()
+        func log(_ x: String) { print("LIVE \(String(format: "%.2f", Date().timeIntervalSince(t0))) \(x) locked=\(w.tracker.locked) front=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")") }
+        w.onEvent = { log("EVENT \($0)") }
+        func run(_ s: Double) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+        func sh(_ c: String) { log("$ " + c); let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", c]; try? p.run() }
+        w.start(startedUp: true); log("started"); run(4)
+        sh("open -a Calculator"); run(5)
+        sh("open -a TextEdit"); run(5)
+        sh("open -a Calculator"); run(4)
+        sh("open '/System/Library/CoreServices/Menu Extras/TextInput.menu' ; open -a 'Keychain Access'; open /System/Library/CoreServices/Siri.app"); run(6)
+        log("note woke, unlocked Mac"); w.note(.woke); run(4)
+        sh("pmset displaysleepnow"); run(6); log("note woke, display off"); w.note(.woke); run(5)
+        sh("caffeinate -u -t 2"); run(8)
+        typealias Lock = @convention(c) () -> Int32
+        if let lib = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_NOW), let sym = dlsym(lib, "SACLockScreenImmediate") {
+            run(5); log("note woke just before the lock"); w.note(.woke)
+            log("lock \(unsafeBitCast(sym, to: Lock.self)())"); run(8)
+            log("after lock"); w.note(.woke); run(5); log("still held")
+            let late = EventWatcher(); late.start(startedUp: true); log("a watcher started now says locked=\(late.tracker.locked)")
+        }
     }
 }
