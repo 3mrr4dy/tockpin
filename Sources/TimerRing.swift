@@ -173,6 +173,8 @@ private struct TimerMenu: View {
             }
         }
         .buttonStyle(.plain)
+        // The popover has its own background, so don't inherit the tray's white.
+        .foregroundStyle(Color.primary)
         .frame(width: 150)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

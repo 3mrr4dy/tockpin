@@ -46,7 +46,7 @@ struct Composer: View {
         if let failure = ui.failure { return failure }
         guard s.invalidTime else { return nil }
         let typed = s.draftTime.trimmingCharacters(in: .whitespaces)
-        return s.elapsedClockTime ? "\(typed) has already passed today." : "Enter minutes, or a time like 1h 15m or 14:30."
+        return s.elapsedClockTime ? "\(typed) has already passed today." : "Enter minutes, 1h 15m, or a time like 14:30."
     }
     var body: some View {
         VStack(spacing: 4) {
