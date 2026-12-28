@@ -156,3 +156,7 @@ final class TimelineStore {
         catch let e as CocoaError where e.code == .fileReadNoSuchFile { return nil }
     }
 }
+
+extension Timeline {
+    static func load(from url: URL) throws -> Timeline { try TimelineStore(url: url).load() }
+}
