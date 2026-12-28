@@ -15,6 +15,7 @@ final class KeyPanel: NSPanel {
     let hostedMac = HostedMac()
     let updates = UpdateCheck()
     var eventReminders: EventReminders!
+    let eventWatcher = EventWatcher()
     private var postponedRemoteURLs: [URL] = []
 
     private let hostedSetupProbe = CommandLine.arguments.contains("--hosted-setup-smoke")
@@ -92,6 +93,7 @@ final class KeyPanel: NSPanel {
         s = TimerState(url: url, prefs: testing ? UserDefaults(suiteName: "com.amrrady.tockpin.qa")! : .standard)
         s.onChange = { [weak self] in self?.refresh() }
         eventReminders = EventReminders(url: testing ? nil : url.deletingLastPathComponent().appendingPathComponent("event-reminders.json"))
+        connectEventReminders()
         makeStatusItem()
         makeWidget()
         widget.alphaValue = 0
@@ -125,6 +127,18 @@ final class KeyPanel: NSPanel {
                 s.prefs.set(true, forKey: "hasCompletedOnboarding")
             } else { showWelcome() }
         }
+        if !testing {
+            // Asked at every launch, or the next one would mistake an old start for a new one.
+            let startedUp = EventWatcher.startedUp(s.prefs)
+            // Nothing should cover the first-run guide.
+            eventWatcher.start(startedUp: startedUp && s.prefs.bool(forKey: "hasCompletedOnboarding"))
+        }
+    }
+
+    private func connectEventReminders() {
+        eventReminders.start = { [weak self] reminder, due in self?.s.startAutomatic(reminder, due: due) }
+        eventReminders.isActive = { [weak self] id in self?.s.timeline.running.contains { $0.id == id } == true }
+        eventWatcher.onEvent = { [weak self] event in self?.eventReminders.handle(event) }
     }
 
     private func makeStatusItem() {
