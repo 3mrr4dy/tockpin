@@ -225,7 +225,7 @@ struct Composer: View {
         app.highlightDurationEditor {
             guard focus == .time else { return false }
             let field = (app.widget.firstResponder as? NSTextView)?.delegate
-            return field == nil || field !== ui.typedField
+            return !stressFix || field == nil || field !== ui.typedField
         }
     }
 
