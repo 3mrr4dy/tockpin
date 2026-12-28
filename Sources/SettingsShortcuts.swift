@@ -6,16 +6,16 @@ extension Preferences {
             Button {
                 if s.recordingShortcut == id { app.stopShortcutRecording() } else { app.recordShortcut(id) }
             } label: {
-                Text(s.recordingShortcut == id ? "Press Shortcut…" :
-                     (s.recordedShortcuts[id] == nil ? "Record Shortcut" : app.shortcut(id).label))
+                Text(s.recordingShortcut == id ? "Press Shortcut…" : app.shortcut(id).label)
                     .foregroundStyle(s.recordingShortcut == id ? Color.tockpinBlue : .secondary)
                     .frame(width: 130, height: 25)
                     .background(Color.black.opacity(0.11), in: Capsule())
                     .overlay { Capsule().strokeBorder(Color.primary.opacity(0.055)) }
                     .contentShape(Capsule())
             }.buttonStyle(.plain)
-             .help("Current shortcut: \(app.shortcut(id).label)")
-             .accessibilityLabel("Record \(name) Shortcut")
+             .help("Click to change this shortcut")
+             .accessibilityLabel("\(name), \(app.shortcut(id).label)")
+             .accessibilityHint("Records a new shortcut")
             if s.recordedShortcuts[id] != nil {
                 Button("Reset") { app.resetShortcut(id) }.buttonStyle(.borderless)
             }
@@ -25,12 +25,12 @@ extension Preferences {
     var shortcuts: some View {
         SettingsPage(top: 28) {
             Text("General Shortcuts").font(.system(size: 14, weight: .semibold))
-            SettingsHint("Click the button to start recording the shortcut.").padding(.top, 4).padding(.bottom, 7)
+            SettingsHint("They work in any app. Click one to change it.").padding(.top, 4).padding(.bottom, 7)
             SettingsRow("Open Widget") { recorder(0, name: "Open Widget") }
             SettingsRule()
             SettingsRow("Cancel Last Reminder") { recorder(7, name: "Cancel Last Reminder") }
-            Text("Fast Shortcuts").font(.system(size: 14, weight: .semibold)).padding(.top, 21)
-            SettingsHint("Shortcuts for quickly creating reminders with a selected time.").padding(.top, 4).padding(.bottom, 7)
+            Text("Quick Timers").font(.system(size: 14, weight: .semibold)).padding(.top, 21)
+            SettingsHint("Start a reminder right away. You can change its minutes too.").padding(.top, 4).padding(.bottom, 7)
             ForEach(s.fastReminderMinutes.indices, id: \.self) { index in
                 let minutes = s.fastReminderMinutes[index]
                 HStack(spacing: 8) {
@@ -69,7 +69,7 @@ private struct FastReminderField: View {
         .frame(width: 60, height: 25)
         .background(Color.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(editing ? Color.tockpinBlue : Color.primary.opacity(0.08)) }
-        .accessibilityLabel("Fast shortcut \(index + 1) duration in minutes")
+        .accessibilityLabel("Quick timer \(index + 1), minutes")
         .help("Set the reminder duration from 1 to 999 minutes")
         .onSubmit { save() }
         .onChange(of: editing) { _, value in

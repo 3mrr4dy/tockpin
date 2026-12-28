@@ -16,7 +16,7 @@ struct AssistantSettings: View {
                         .foregroundStyle(.secondary)
                 }
                 if hosted.available {
-                    HostedCard(hosted: hosted)
+                    HostedCard(link: hosted.link, hosted: hosted)
                 } else {
                     AssistantList(form: form)
                 }
@@ -55,12 +55,11 @@ private final class HostedCardUI: ObservableObject {
 
 /// The default path, using the Tockpin service: pick the assistant, paste the copied link there,
 /// and approve on this Mac. No account, server or key.
-private struct HostedCard: View {
-    @ObservedObject var hosted: HostedMac
+struct HostedCard: View {
+    let link: AssistantLink
+    let hosted: HostedMac
     @StateObject private var ui = HostedCardUI()
     @Environment(\.openURL) private var openURL
-
-    private var link: AssistantLink { hosted.link }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

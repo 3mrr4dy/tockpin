@@ -7,53 +7,73 @@ extension Preferences {
                 NotificationLaptop(blurred: s.fullScreen).frame(width: 220, height: 138)
                     .accessibilityHidden(true)
                 HStack(spacing: 9) {
-                    Text("Notifications style").font(.system(size: 16, weight: .semibold))
+                    Text("When a timer ends").font(.system(size: 16, weight: .semibold))
                     Button { app.previewSelectedNotification() } label: {
                         Image(systemName: "eye.circle.fill").font(.system(size: 16))
                             .foregroundStyle(Color.tockpinBlue)
-                    }.buttonStyle(.plain).accessibilityLabel("Show Test Notification")
+                    }.buttonStyle(.plain).accessibilityLabel("Show test alert").help("Show test alert")
                 }.padding(.top, 6)
-                ChoiceStrip("Notifications style", Binding(get: { s.fullScreen }, set: app.setFullScreenAlert),
-                            [("Blur Screen", true), ("Regular", false)], width: 180)
-                Text(s.fullScreen
-                     ? "Experience a sleek, consistent notification display that works even when Focus mode is enabled and notifications are restricted."
-                     : "This is the standard macOS notification. It may not show if Focus mode is currently activated.")
+                AlertStylePicker(s: s, app: app) { ui.triedBanner = true }
+                Text(AlertStyle.explanation(fullScreen: s.fullScreen))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .frame(maxWidth: 390).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity).padding(.bottom, 17)
             SettingsRule()
-            SettingsRow("Play notification sound") { SettingsSwitch("Play notification sound", setting(\.sound)) }
+            SettingsRow("Play a sound") { SettingsSwitch("Play a sound", setting(\.sound)) }
             if s.hasAvailableSounds {
                 SettingsRule()
-                SettingsRow("Custom sound") {
-                    Picker("Custom sound", selection: setting(\.alternateAlertSound)) {
-                        Text("Pong").tag(false); Text("Notification").tag(true)
+                SettingsRow("Sound") {
+                    Picker("Sound", selection: setting(\.alternateAlertSound)) {
+                        Text("Pong").tag(false); Text("Chime").tag(true)
                     }.labelsHidden().disabled(!s.sound)
                     Button { app.previewCue(.reminder) } label: { Image(systemName: "play.circle") }
-                        .buttonStyle(.borderless).accessibilityLabel("Preview reminder sound")
+                        .buttonStyle(.borderless).accessibilityLabel("Play this sound")
                 }
             }
-            SettingsRule()
-            SettingsRow("Auto-close after 10 sec") { SettingsSwitch("Auto-close after 10 sec", setting(\.autoClose)) }.disabled(!s.fullScreen)
-            SettingsRule()
-            SettingsRow("Desktop dimming") {
-                Slider(value: Binding(get: { s.alertDim }, set: app.setAlertDimming), in: 0.04...0.50)
-                    .frame(width: 144).accessibilityLabel("Desktop dimming")
-            }.disabled(!s.fullScreen)
-            SettingsRule()
-            SettingsRow("Notifications") { Text(s.notificationStatus).foregroundStyle(.secondary) }
-            HStack {
-                Button("Allow Notifications") { app.requestNotifications() }
-                Button("Open System Settings") { app.openSystemSettings(reminders: false) }
-                Spacer(minLength: 4)
-                Button("Show Test Notification") { app.previewSelectedNotification() }
+            if s.fullScreen {
+                SettingsRule()
+                SettingsRow("Close after 10 seconds") { SettingsSwitch("Close after 10 seconds", setting(\.autoClose)) }
+                SettingsRule()
+                SettingsRow("Screen dimming") {
+                    Slider(value: Binding(get: { s.alertDim }, set: app.setAlertDimming), in: 0.04...0.50)
+                        .frame(width: 144).accessibilityLabel("Screen dimming")
+                }
+            }
+            if !s.fullScreen || ui.triedBanner {
+                SettingsRule()
+                SettingsRow("macOS notifications") { Text(s.notificationStatus).foregroundStyle(.secondary) }
+                HStack {
+                    Button("Allow Notifications") { app.requestNotifications() }
+                    Button("Open System Settings") { app.openSystemSettings(reminders: false) }
+                }
             }
             if let note = s.notificationNote { SettingsHint(note).padding(.top, 8) }
         }
     }
 }
 
-private struct NotificationLaptop: View {
+enum AlertStyle {
+    static func explanation(fullScreen: Bool) -> String {
+        fullScreen ? "Covers the screen so you can’t miss it, even during a Focus. Needs no permission."
+            : "Shows a macOS banner in the corner. Needs your permission, and a Focus can hide it."
+    }
+}
+
+struct AlertStylePicker: View {
+    @ObservedObject var s: TimerState
+    let app: Desktop
+    var choseBanner: () -> Void = {}
+
+    var body: some View {
+        ChoiceStrip("When a timer ends", Binding(get: { s.fullScreen }, set: {
+            s.error = nil
+            if !$0 { choseBanner() }
+            app.setFullScreenAlert($0)
+        }), [("Full screen", true), ("Banner", false)], width: 180)
+    }
+}
+
+struct NotificationLaptop: View {
     let blurred: Bool
     var body: some View {
         GeometryReader { view in

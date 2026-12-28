@@ -2,18 +2,18 @@ import SwiftUI
 
 extension Preferences {
     private var widgetEffects: [(String, String)] {
-        var effects = [("Frozen Blur", "Frozen Blur")]
+        var effects = [("Blur", "Frozen Blur")]
         if #available(macOS 26, *) { effects.append(("Liquid Glass", "Liquid Glass")) }
-        if s.glassStyle == "Regular" { effects.append(("Regular", "Regular")) }
+        if s.glassStyle == "Regular" { effects.append(("Strong Blur", "Regular")) }
         return effects
     }
 
     var widget: some View {
         SettingsPage(top: 10) {
             SettingsRow("Widget", height: 34, bold: true) {
-                Text("Hide in fullscreen")
-                Toggle("Hide in fullscreen", isOn: Binding(get: { s.hideWidgetInFullscreen }, set: app.setFullscreenWidgetHidden))
-                    .toggleStyle(ReferenceSettingsCheckbox()).accessibilityLabel("Hide in fullscreen")
+                Text("Hide in full screen")
+                Toggle("Hide in full screen", isOn: Binding(get: { s.hideWidgetInFullscreen }, set: app.setFullscreenWidgetHidden))
+                    .toggleStyle(ReferenceSettingsCheckbox()).accessibilityLabel("Hide in full screen")
             }
             SettingsRow("Always on Desktop", height: 46) {
                 SettingsSwitch("Always on Desktop", Binding(get: { s.pinWidget }, set: app.setWidgetPinned))
@@ -55,16 +55,16 @@ extension Preferences {
                 Text("Large").font(.caption2).foregroundStyle(.secondary)
             }
             SettingsRule()
-            SettingsRow("Audio-Haptic Experiences") {
-                SettingsSwitch("Audio-Haptic Experiences", Binding(
+            SettingsRow("Sound and trackpad feedback") {
+                SettingsSwitch("Sound and trackpad feedback", Binding(
                     get: { s.audioHaptics || s.dragSounds }, set: { s.audioHaptics = $0; s.dragSounds = $0 }))
             }
-            SettingsHint("Adds tactile feedback on supported trackpads and sound while stretching the widget.")
+            SettingsHint("Soft ticks, and taps on a trackpad that supports them, while you drag to set a time.")
             DisclosureGroup("Advanced") {
                 SettingsRow("Animate widget") { SettingsSwitch("Animate widget", setting(\.animateWidget)) }
-                SettingsRow("Bounce on completion") { SettingsSwitch("Bounce on completion", setting(\.widgetBounce)) }.disabled(!s.animateWidget)
-                SettingsRow("Regular widget effect") {
-                    Button("Use Regular") { s.glassStyle = "Regular" }
+                SettingsRow("Bounce when a timer ends") { SettingsSwitch("Bounce when a timer ends", setting(\.widgetBounce)) }.disabled(!s.animateWidget)
+                SettingsRow("Stronger blur behind the widget") {
+                    Button("Use Strong Blur") { s.glassStyle = "Regular" }
                 }
             }.padding(.top, 18)
         }

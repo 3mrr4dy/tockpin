@@ -4,6 +4,7 @@ import Combine
 final class PreferencesUI: ObservableObject {
     @Published var choosingPosition = false
     @Published var showPrivacy = false
+    @Published var triedBanner = false
     @Published var hoveredTab: Int?
     @Published var hoveredTrack: CuePlayer.FocusTrack?
 }
@@ -78,8 +79,14 @@ struct Preferences: View {
             SettingsRule()
             selectedPage.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if let error = s.error {
-                Text(error).foregroundStyle(.red).font(.caption)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                SettingsRule()
+                HStack(spacing: 10) {
+                    Text(error).foregroundStyle(.red).font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { s.error = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain).help("Dismiss").accessibilityLabel("Dismiss message")
+                }.padding(.horizontal, 35).padding(.vertical, 10)
             }
         }
         .frame(minWidth: 550, minHeight: 256)
@@ -88,7 +95,7 @@ struct Preferences: View {
         .tint(Color.tockpinBlue)
         .sheet(isPresented: $ui.choosingPosition) { PositionChooser(app: app) }
         .alert("Privacy", isPresented: $ui.showPrivacy) { Button("OK") {} } message: {
-            Text("Tockpin stores timers and history on this Mac. Apple Reminders only receives timer data when you enable sync. Local sounds stay on this Mac.")
+            Text("Your timers and history are stored on this Mac. Apple Reminders gets your timers only if you turn on sync. If you connect an assistant, it can see running timers and start or cancel reminders, and those requests pass through the Tockpin service or your own server.")
         }
         .onChange(of: s.settingsTab) { _, tab in
             if tab != 5, s.recordingShortcut != nil { app.stopShortcutRecording() }
@@ -106,7 +113,7 @@ struct Preferences: View {
                     s.settingsTab = index
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: tabs[index].1).font(.system(size: 16, weight: .medium))
+                        Image(systemName: tabs[index].1).font(.system(size: 16, weight: .medium)).frame(height: 18)
                         Text(tabs[index].0).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                     }
                     .foregroundStyle(selected ? Color.tockpinBlue : Color.secondary)

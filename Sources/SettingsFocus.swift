@@ -2,7 +2,7 @@ import SwiftUI
 
 extension Preferences {
     private static let tracks: [(CuePlayer.FocusTrack, String, String)] = [
-        (.ticking, "Ticking", "clock"), (.heartbeat, "Heart Beat", "heart"),
+        (.ticking, "Ticking", "clock"), (.heartbeat, "Heartbeat", "heart"),
         (.binaural, "Binaural", "record.circle"), (.relax, "Relax Beat", "waveform")
     ]
 
@@ -43,11 +43,11 @@ extension Preferences {
 
     var focus: some View {
         SettingsPage(top: 26) {
-            Text("Focus Mode").font(.system(size: 23, weight: .bold)).accessibilityAddTraits(.isHeader)
-            SettingsHint("Background sounds for focused work.").padding(.top, 7).padding(.bottom, 14)
+            Text("Focus").font(.system(size: 23, weight: .bold)).accessibilityAddTraits(.isHeader)
+            SettingsHint("Extras for task timers.").padding(.top, 7).padding(.bottom, 14)
             if s.hasAvailableSounds {
-                SettingsRow("Sounds", height: 42) { SettingsSwitch("Sounds", setting(\.focusSoundsEnabled)) }.disabled(!s.focusMode)
-                SettingsHint("Stay concentrated with background sounds. Choose the noise or rhythm that helps you enter the flow state.")
+                SettingsRow("Background sound", height: 42) { SettingsSwitch("Background sound", setting(\.focusSoundsEnabled)) }.disabled(!s.focusMode)
+                SettingsHint("Plays while a task timer is running. Point at a sound to hear it first.")
                     .padding(.bottom, 14)
                 HStack(spacing: 8) {
                     ForEach(Self.tracks.indices, id: \.self) { index in
@@ -57,17 +57,17 @@ extension Preferences {
                 }.disabled(!s.focusMode)
             }
             SettingsRule().padding(.top, 24)
-            SettingsRow("Display full text in the widget") {
-                SettingsSwitch("Display full text in the widget", setting(\.fullTaskText))
+            SettingsRow("Show the task’s title in the widget") {
+                SettingsSwitch("Show the task’s title in the widget", setting(\.fullTaskText))
             }.disabled(!s.focusMode)
             SettingsRule()
-            SettingsRow("ADHD task sound") {
+            SettingsRow("Play a sound when a task ends") {
                 Button { app.previewCue(.task) } label: { Image(systemName: "play.circle") }
-                    .buttonStyle(.borderless).accessibilityLabel("Preview task sound")
-                SettingsSwitch("ADHD task sound", setting(\.taskAlertSound))
+                    .buttonStyle(.borderless).accessibilityLabel("Play this sound")
+                SettingsSwitch("Play a sound when a task ends", setting(\.taskAlertSound))
             }.disabled(!s.sound)
             DisclosureGroup("Advanced") {
-                SettingsRow("Focus Mode") { SettingsSwitch("Focus Mode", setting(\.focusMode)) }
+                SettingsRow("Use background sound and task titles") { SettingsSwitch("Use background sound and task titles", setting(\.focusMode)) }
             }.padding(.top, 12)
         }
     }
