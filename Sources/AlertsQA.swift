@@ -31,7 +31,9 @@ extension Desktop {
         s.fullScreen = false
         s.create("QA blocked", due: Date().addingTimeInterval(-1), kind: .reminder)
         s.tick()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let asked = Date()
+        while displayed == nil && Date().timeIntervalSince(asked) < 5 { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        print("Fallback alert after \(Date().timeIntervalSince(asked)) s")
         let row = s.timeline.pending.first
         check(row != nil && displayed == row?.id && !overlays.isEmpty, "a refused notification falls back to the full-screen alert")
         check(statusMenu().items.first.map { !$0.isEnabled && $0.title == s.error } == true, "the error is the first line of the status menu")
