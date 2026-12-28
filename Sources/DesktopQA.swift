@@ -107,7 +107,7 @@ extension Desktop {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.showStatusMenu() }
                 }
             }
-        case let name where showConnectFixture(name): break
+        case let name where showConnectFixture(name) || showEventsFixture(name): break
         default:
             s.create("Example reminder", due: Date().addingTimeInterval(241), kind: .reminder)
             s.create("Review draft", due: Date().addingTimeInterval(1081), kind: .task)
@@ -423,7 +423,7 @@ extension Desktop {
               "without assistants the app answers no tockpin links and has no service to call")
         let assistantView = NSHostingView(rootView: AssistantSettings(connection: remoteConnection, hosted: hostedMac))
         check(assistantView.fittingSize.width > 0, "the assistants page still mounts")
-        for tab in 0...6 {
+        for tab in 0...7 {
             s.settingsTab = tab
             preferencesView.layoutSubtreeIfNeeded()
             check(preferencesView.fittingSize.width >= 550, "Settings tab \(tab + 1) mounts")

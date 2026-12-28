@@ -78,6 +78,12 @@ These work in the widget after you click it or open it with ⌃⌥Space:
 | Esc | Close |
 | ⌘1 to ⌘5 | Open a timer's menu, then ↑, ↓ and Return to choose |
 
+## Reminders that start by themselves
+
+In **Settings → Automatic**, set a reminder to start when you open an app, or when you turn on, wake or unlock your Mac. It can alert you right away or after a while: turn on the Mac, and half an hour later it says *Review messages*. One that waits runs like any other timer, so you can see it in the menu bar and cancel it.
+
+An app counts when it starts, not when you switch to it. For **I turn on this Mac**, Tockpin has to launch at login, and the page has the switch for it.
+
 ## Alerts
 
 Choose in **Settings → Notifications**:

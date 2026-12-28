@@ -97,14 +97,18 @@ import SwiftUI
         }
     }
 
-    func fitSettingsPage(_ tab: Int) {
+    func fitSettingsPage(_ tab: Int, onlyGrowing: Bool = false) {
         guard let window = settings, window.isVisible else { return }
-        let heights: [CGFloat] = [256, 550, 630, 520, 540, 574, 540]
+        // The list of automatic reminders is as tall as it needs to be, up to the tallest pages.
+        let rows = app.eventReminders.rows
+        let notes = s.launchAtLogin ? 0 : rows.filter { $0.trigger == .startsUp && $0.isOn }.count
+        let events = min(570, max(290, CGFloat(224 + 61 * rows.count + 30 * notes)))
+        let heights: [CGFloat] = [256, 550, 630, 520, 540, 574, 540, events]
         let target = heights.indices.contains(tab) ? heights[tab] : heights[0]
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame
         let frame = window.frame
         let height = min(target, visible.map { $0.height - 24 } ?? target)
-        guard abs(height - frame.height) > 1 else { return }
+        guard onlyGrowing ? height - frame.height > 1 : abs(height - frame.height) > 1 else { return }
         let top = max((visible?.minY ?? (frame.maxY - height)) + height, frame.maxY)
         // One layout pass at the end of the tab transaction. AppKit's
         // animated setFrame blocks while SwiftUI repeatedly relays out the page.
