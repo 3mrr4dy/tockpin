@@ -1,21 +1,34 @@
 import AppKit
+import IOKit.ps
+import IOKit.pwr_mgt
 
 /// Watches for the Mac events a reminder can start from. None of this needs a macOS permission.
+/// `ReturnTracker`, `OpenApps` and `Connections` decide; this only reads the Mac and keeps the time.
 @MainActor final class EventWatcher: NSObject {
-    var onEvent: (MacEvent) -> Void = { _ in }
-    /// How long an app gets to come forward before it counts as opened.
-    private let appSettling = 1.0
+    /// The event, and how long the person had been away if it ended an absence.
+    var onEvent: (MacEvent, TimeInterval?) -> Void = { _, _ in }
+    /// Replaced in the in-app checks.
+    var mac = MacReadings()
+    /// How long an app gets to come forward before it counts as opened, and new screens and chargers to settle.
+    private let appSettling = 1.0, deviceSettling = 2.0
     private(set) var tracker = ReturnTracker(locked: false)
     private var openApps = OpenApps(ids: [])
+    private var displays = Connections(known: [])
+    private var charger = Connections(known: [])
+    private var someoneWasHere = true
+    private var watching = false
+    /// The Mac is shutting down or logging out until then, so apps don't quit because of the person.
+    private var closingUntil = -Double.infinity
+    private var lookTimer: Timer?
+    private var activity: NSObjectProtocol?
     private var observers: [Any] = []
 
     /// `startedUp`: this is the first launch since the Mac was turned on.
     func start(startedUp: Bool) {
-        let session = Self.session
-        tracker = ReturnTracker(locked: session.locked, switchedAway: !session.onScreen)
-
+        begin()
         let workspace = NSWorkspace.shared
-        for (name, change) in [(NSWorkspace.didWakeNotification, ReturnTracker.Change.woke),
+        for (name, change) in [(NSWorkspace.willSleepNotification, ReturnTracker.Change.goingToSleep),
+                               (NSWorkspace.didWakeNotification, .woke),
                                (NSWorkspace.screensDidSleepNotification, .displaysSlept),
                                (NSWorkspace.screensDidWakeNotification, .displaysWoke),
                                (NSWorkspace.sessionDidResignActiveNotification, .switchedAway),
@@ -28,60 +41,117 @@ import AppKit
             DistributedNotificationCenter.default().addObserver(self, selector: action, name: Notification.Name(name),
                                                                 object: nil, suspensionBehavior: .deliverImmediately)
         }
-        // didLaunchApplicationNotification leaves out menu-bar apps, so Apple points to this list instead.
-        openApps = OpenApps(ids: Self.runningApps)
-        observers.append(workspace.observe(\.runningApplications) { [weak self] _, _ in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.appsChanged(Self.runningApps) } }
+        observers.append(workspace.notificationCenter.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { self.closingUntil = self.mac.clock() + 60 } }
         })
+        // didLaunchApplicationNotification leaves out menu-bar apps, so Apple points to this list instead.
+        observers.append(workspace.observe(\.runningApplications) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.appsChanged() } }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.devicesChanged() }
+        })
+        // Tells only when the Mac changes between charger and battery, not at every percent.
+        if let source = IOPSCreateLimitedPowerNotification({ context in
+            guard let context else { return }
+            let watcher = Unmanaged<EventWatcher>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { watcher.devicesChanged() }
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            powerSource = source
+        }
         if startedUp { note(.startedUp) }
+    }
+    private var powerSource: CFRunLoopSource?
+    deinit { if let powerSource { CFRunLoopSourceInvalidate(powerSource) } }
+
+    /// Takes the Mac as it is, so nothing that is already so counts as an event.
+    func begin() {
+        watching = true
+        let session = mac.session(), now = mac.clock()
+        let (listening, shortestBreak) = (tracker.listening, tracker.shortestBreak)
+        tracker = ReturnTracker(locked: session.locked, switchedAway: !session.onScreen, displaysAsleep: mac.displaysAsleep(), at: now)
+        tracker.listening = listening; tracker.shortestBreak = shortestBreak
+        openApps = OpenApps(ids: mac.apps())
+        displays = Connections(known: mac.displays())
+        charger = Connections(known: mac.charger())
+        someoneWasHere = tracker.someoneIsHere
+        scheduleLook()
+    }
+
+    /// For the in-app checks, which begin without `start`.
+    func end() { watching = false; mac = MacReadings(); scheduleLook() }
+
+    /// Nothing is looked for that no reminder waits for.
+    func listen(for reminders: [EventReminder]) {
+        let rows = reminders.filter(\.isOn)
+        let shortestBreak = rows.filter { $0.trigger == .comesBack }.map { Double($0.minAway ?? EventReminder.usualBreak) * 60 }.min()
+        guard tracker.listening == rows.isEmpty || tracker.shortestBreak != shortestBreak else { return }
+        tracker.listening = !rows.isEmpty; tracker.shortestBreak = shortestBreak
+        if watching { look() }
     }
 
     @objc private func screenLocked() { note(.locked) }
     @objc private func screenUnlocked() { note(.unlocked) }
 
-    func note(_ change: ReturnTracker.Change) { report(tracker.note(change, at: Self.clock)) }
+    func note(_ change: ReturnTracker.Change) { report(tracker.note(change, mac.presence(), at: mac.clock())) }
 
-    func appsChanged(_ running: Set<String>) {
-        let opened = openApps.update(running)
-        guard !opened.isEmpty else { return }
-        // The list changes before the app comes forward, and the alert would lose the keyboard to it.
-        after(appSettling) { $0.report(opened.map { .openedApp(id: $0) }) }
+    /// Reads what no notification tells.
+    func look() {
+        report(tracker.look(locked: mac.session().locked, displaysAsleep: mac.displaysAsleep(), mac.presence(), at: mac.clock()))
     }
 
-    private func report(_ events: [MacEvent]) {
-        if let time = tracker.settlesAt {
-            after(time - Self.clock) { watcher in
-                // Something else may have settled it, or asked for more time.
-                if let time = watcher.tracker.settlesAt, Self.clock >= time - 0.01 { watcher.settle() }
-            }
-        }
-        events.forEach(onEvent)
+    /// The list changes before the app comes forward, and the alert would lose the keyboard to it.
+    func appsChanged() { after(appSettling) { $0.compareApps() } }
+    func devicesChanged() { after(deviceSettling) { $0.compareDevices() } }
+
+    // While nobody can see it, changes wait. What was undone by the time somebody is back never happened.
+    private func compareApps() {
+        guard tracker.someoneIsHere else { return }
+        let now = mac.clock(), change = openApps.update(mac.apps(), at: now)
+        if let time = openApps.settlesAt { after(time - now) { $0.compareApps() } }
+        guard now >= closingUntil else { return }
+        change.quit.sorted().forEach { onEvent(.quitApp(id: $0), nil) }
+        change.opened.sorted().forEach { onEvent(.openedApp(id: $0), nil) }
+    }
+    private func compareDevices() {
+        guard tracker.someoneIsHere else { return }
+        if !displays.update(mac.displays(), at: mac.clock()).isEmpty { onEvent(.connectedDisplay, nil) }
+        if !charger.update(mac.charger(), at: mac.clock()).isEmpty { onEvent(.pluggedIn, nil) }
     }
 
+    private func report(_ events: [NoticedEvent]) {
+        scheduleLook()
+        events.forEach { onEvent($0.event, $0.away) }
+        let someoneIsHere = tracker.someoneIsHere
+        if someoneIsHere && !someoneWasHere { compareApps(); compareDevices() }
+        someoneWasHere = someoneIsHere
+    }
+
+    var isLooking: Bool { lookTimer != nil }
+    private func scheduleLook() {
+        lookTimer?.invalidate(); lookTimer = nil
+        let now = mac.clock(), delay = watching ? tracker.nextLook(after: now).map { max(0, $0 - now) } : nil
+        // Without a visible window macOS may hold a short timer back for much longer than this.
+        if let delay, delay < ReturnTracker.breakLooks {
+            if activity == nil { activity = Self.beginActivity() }
+        } else if let activity { ProcessInfo.processInfo.endActivity(activity); self.activity = nil }
+        guard let delay else { return }
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        timer.tolerance = delay > ReturnTracker.settling ? delay / 4 : 0
+        RunLoop.main.add(timer, forMode: .common)
+        lookTimer = timer
+    }
+
+    private static func beginActivity() -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Something happened on this Mac")
+    }
     private func after(_ seconds: TimeInterval, _ body: @escaping @MainActor (EventWatcher) -> Void) {
-        // Without a visible window macOS may hold the clock back for much longer than this.
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Something happened on this Mac")
+        let activity = Self.beginActivity()
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, seconds)) { [weak self] in
             ProcessInfo.processInfo.endActivity(activity)
             MainActor.assumeIsolated { if let self { body(self) } }
         }
-    }
-
-    private func settle() {
-        report(tracker.settle(locked: Self.session.locked, displaysAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0, at: Self.clock))
-    }
-
-    // MARK: Reading the Mac
-
-    private static var runningApps: Set<String> { Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)) }
-
-    /// Keeps counting while the Mac sleeps, and doesn't move when the time is set.
-    private static var clock: TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
-
-    /// The lock key is only there while the screen is locked.
-    private static var session: (locked: Bool, onScreen: Bool) {
-        let state = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
-        return (state["CGSSessionScreenIsLocked"] as? Bool ?? false, state["kCGSSessionOnConsoleKey"] as? Bool ?? true)
     }
 
     /// Whether the Mac was turned on since the last time this was asked. The first time, nobody can tell.
@@ -96,6 +166,48 @@ import AppKit
         let last = prefs.string(forKey: "bootSession")
         if last != session { prefs.set(session, forKey: "bootSession") }
         return last != nil && last != session
+    }
+}
+
+/// Reads the Mac's state, without any permission.
+struct MacReadings {
+    /// Keeps counting while the Mac sleeps, and doesn't move when the time is set.
+    var clock: () -> TimeInterval = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
+    var apps: () -> Set<String> = { Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)) }
+    var displaysAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    /// The lock key is only there while the screen is locked.
+    var session: () -> (locked: Bool, onScreen: Bool) = {
+        let state = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+        return (state["CGSSessionScreenIsLocked"] as? Bool ?? false, state["kCGSSessionOnConsoleKey"] as? Bool ?? true)
+    }
+    var presence: () -> Presence = {
+        // Any input event. This tells how long ago one was, not what it was, so macOS asks nobody's leave.
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        return Presence(idle: idle, watching: idle > 30 && MacReadings.displayKeptAwake)
+    }
+    /// The external displays. The built-in one also comes and goes with the lid, and macOS makes one up while there is none.
+    var displays: () -> Set<String> = {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        guard CGGetOnlineDisplayList(16, &ids, &count) == .success else { return [] }
+        let unknownVendor: UInt32 = 0x756e_6b6e
+        return Set(ids.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 && CGDisplayVendorNumber($0) != unknownVendor }.compactMap {
+            CGDisplayCreateUUIDFromDisplayID($0).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
+        })
+    }
+    /// Empty on battery, and always on a Mac without one: a power cut that ends isn't somebody plugging it in.
+    var charger: () -> Set<String> = {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return [] }
+        let hasBattery = list.contains {
+            (IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any])?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+        }
+        return hasBattery && IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? == kIOPSACPowerValue ? ["charger"] : []
+    }
+
+    static var displayKeptAwake: Bool {
+        var found: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsStatus(&found) == kIOReturnSuccess, let levels = found?.takeRetainedValue() as? [String: Int] else { return false }
+        return [kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionTypeNoDisplaySleep].contains { levels[$0] ?? 0 > 0 }
     }
 }
 

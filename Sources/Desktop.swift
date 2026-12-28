@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 final class KeyPanel: NSPanel {
@@ -16,6 +17,7 @@ final class KeyPanel: NSPanel {
     let updates = UpdateCheck()
     var eventReminders: EventReminders!
     let eventWatcher = EventWatcher()
+    private var listening: AnyCancellable?
     private var postponedRemoteURLs: [URL] = []
 
     private let hostedSetupProbe = CommandLine.arguments.contains("--hosted-setup-smoke")
@@ -138,7 +140,13 @@ final class KeyPanel: NSPanel {
     private func connectEventReminders() {
         eventReminders.start = { [weak self] reminder, due in self?.s.startAutomatic(reminder, due: due) }
         eventReminders.isActive = { [weak self] id in self?.s.timeline.running.contains { $0.id == id } == true }
-        eventWatcher.onEvent = { [weak self] event in self?.eventReminders.handle(event) }
+        eventReminders.isAlerting = { [weak self] id in self?.s.timeline.running.contains { $0.id == id && $0.alerted } == true }
+        eventReminders.cancel = { [weak self] id in
+            guard let self, let row = self.s.timeline.running.first(where: { $0.id == id }) else { return }
+            self.s.finish(row, cancel: true)
+        }
+        eventWatcher.onEvent = { [weak self] event, away in self?.eventReminders.handle(event, away: away) }
+        listening = eventReminders.$rows.sink { [weak self] in self?.eventWatcher.listen(for: $0) }
     }
 
     private func makeStatusItem() {
