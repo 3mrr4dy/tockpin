@@ -21,6 +21,11 @@ jobs:
         run: ./test.sh
       - name: Package app
         run: Tools/MakeDMG.sh build/Tockpin.dmg
+      - name: Turn on animations and transparency
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          defaults read com.apple.universalaccess || true
       - name: In-app checks
         run: build/Tockpin.app/Contents/MacOS/Tockpin --ui-smoke
         continue-on-error: true
@@ -30,6 +35,14 @@ jobs:
       - name: Screenshots
         if: always()
         run: Tools/Screenshots.sh build/shots
+      # Lets a reviewer without artifact access read the screenshots back out of the log (Tools/ShotsFromLog.py).
+      - name: Print screenshots
+        if: always() && contains(github.event.head_commit.message, '[shots]')
+        run: |
+          for f in build/shots/*.png; do
+            sips -s format jpeg -s formatOptions 70 "$f" --out build/shot.jpg >/dev/null
+            echo "SHOT-BEGIN $(basename "$f" .png)"; base64 -i build/shot.jpg -b 3000; echo "SHOT-END"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
