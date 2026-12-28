@@ -128,6 +128,7 @@ struct QuickEntry: View {
                     .font(.system(size: 13, weight: .medium)).textFieldStyle(.plain)
                     .multilineTextAlignment(titleSide.alignment(rightToLeft: EntryText.readsRightToLeft(s.draftTitle),
                                                                 editing: focus.wrappedValue == .label))
+                    .lineLimit(1).truncationMode(.tail)
                     .modifier(FieldOnGlass(style: s.glassStyle))
                     .focused(focus, equals: .label)
                     .accessibilityLabel("Title")
