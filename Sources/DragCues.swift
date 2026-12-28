@@ -18,8 +18,6 @@ struct DragCueGate {
 /// The click plays faster, so higher, as the duration grows.
 struct DragCueProfile {
     let rate: Float
-    static let cutoff: Double = 200
-    static let mixerGain: Float = 2
     init(step: Int) {
         rate = 0.9 + 0.3 * Float(Double(min(98, max(0, step - 1))) / 98.0)
     }
