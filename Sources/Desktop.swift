@@ -137,8 +137,15 @@ final class KeyPanel: NSPanel {
 
     private func connectEventReminders() {
         eventReminders.start = { [weak self] reminder, due in self?.s.startAutomatic(reminder, due: due) }
-        eventReminders.isActive = { [weak self] id in self?.s.timeline.running.contains { $0.id == id } == true }
-        eventWatcher.onEvent = { [weak self] event in self?.eventReminders.handle(event) }
+        eventReminders.timer = { [weak self] id in self?.s.timeline.running.first { $0.id == id } }
+        eventReminders.cancel = { [weak self] id in
+            guard let self, let row = self.s.timeline.running.first(where: { $0.id == id }) else { return }
+            self.s.finish(row, cancel: true)
+        }
+        eventWatcher.onEvent = { [weak self] event in
+            self?.eventReminders.handle(event)
+            self?.refresh()
+        }
     }
 
     private func makeStatusItem() {

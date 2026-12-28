@@ -101,13 +101,18 @@ import AppKit
 
 extension TimerState {
     /// Starts a timer for a reminder whose event just came, and nothing else: what is being typed stays.
-    /// One that is due already goes straight to its alert, so the widget never shows it as running.
+    /// One that is due already is marked so at once, and the widget never shows it as running. Its alert comes
+    /// with the next refresh. A full disk doesn't stop it: the next save includes it.
     func startAutomatic(_ reminder: EventReminder, due: Date) -> UUID? {
-        let startedAt = Date()
+        let startedAt = Date(), last = reminder.lastTimer
+        // An Apple reminder that nobody has ticked off moves to the new timer, or each start would leave one more.
+        let link = sync ? last.flatMap { timeline.entry($0)?.reminderID } : nil
+        let handsOver = link.map(isOpenInReminders) == true
         var item: Entry?
-        change(notify: false) {
-            item = $0.add(reminder.title, reminder.kind, due: due, now: startedAt)
-            if due <= startedAt { $0.reconcile(at: startedAt) }
+        change(notify: false, keep: true) {
+            let new = $0.startAutomatic(reminder.title, reminder.kind, due: due, replacing: last, now: startedAt)
+            if handsOver, let last { $0.moveSyncID(from: last, to: new.id) }
+            item = new
         }
         guard let id = item?.id, timeline.running.contains(where: { $0.id == id }) else {
             error = "The timer was not started. \(error ?? "")"
@@ -115,7 +120,6 @@ extension TimerState {
         }
         now = startedAt
         if sync { syncEntry(id, mayCreate: true) }
-        onChange?()
         return id
     }
 }
