@@ -370,6 +370,7 @@ extension Desktop {
         }
     }
     func setComposer(_ expanded: Bool, keepTransitionSpace: Bool = false, revealControls: Bool = true) {
+        if expanded && !s.composerOpen { s.now = Date() }
         s.composerOpen = expanded
         if !expanded {
             pendingPresetFocus = nil

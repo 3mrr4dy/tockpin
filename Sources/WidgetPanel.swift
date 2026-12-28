@@ -174,6 +174,10 @@ extension Desktop {
                     if s.composerOpen { s.composerControlsVisible = true }
                 }
             }
+            if s.composerOpen {
+                s.now = Date()
+                scheduleTick()
+            }
             position.fit()
             layoutWidget(animated: false)
             if !widget.isVisible {

@@ -33,6 +33,7 @@ final class KeyPanel: NSPanel {
     private lazy var shortcuts = ShortcutCenter(state: s) { [weak self] id in self?.shortcutPressed(id) }
     private var observers: [Any] = []
     private var tickClock: Timer?
+    private var activity: NSObjectProtocol?
     private var knownDueDates: [UUID: Date] = [:]
     private var trayHadEntries = false
     /// Task alerts that closed by themselves, with the deadline they were for.
@@ -134,6 +135,14 @@ final class KeyPanel: NSPanel {
         })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.s.tick() }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // The scheduled tick was aligned to the old clock.
+                self.tickClock?.invalidate()
+                self.s.tick()
+            }
         })
     }
 
@@ -351,11 +360,18 @@ final class KeyPanel: NSPanel {
 
     // MARK: Refresh
 
-    private func scheduleTick() {
+    func scheduleTick() {
         let now = Date()
-        let entry = s.timeline.statusEntry.flatMap { $0.alerted ? nil : $0 }
-        let next = entry.map { StatusCountdown.next(now: now, dueAt: $0.dueAt) }
-            ?? (delay: 10, atDeadline: false)
+        let next: (delay: TimeInterval, atDeadline: Bool)
+        if let entry = s.timeline.statusEntry, !entry.alerted {
+            next = StatusCountdown.next(now: now, dueAt: entry.dueAt)
+        } else if s.composerOpen && s.showWidget {
+            next = (10, false) // The editor shows the time a new timer would end.
+        } else {
+            tickClock?.invalidate()
+            tickClock = nil
+            return
+        }
         let target = now.addingTimeInterval(next.delay)
         // Keep any already scheduled earlier refresh that cannot cross a new deadline.
         if let tickClock, tickClock.isValid,
@@ -375,15 +391,28 @@ final class KeyPanel: NSPanel {
         RunLoop.main.add(clock, forMode: .common)
     }
 
+    /// The app has no visible window, so macOS would slow its clocks down and alerts would come late.
+    private func keepClocksRunning(_ needed: Bool) {
+        if needed && activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A timer is running")
+        } else if !needed, let held = activity {
+            ProcessInfo.processInfo.endActivity(held)
+            activity = nil
+        }
+    }
+
     func refresh() {
         scheduleTick()
+        // Each read of the timeline walks and sorts every stored row, history included, so take one per refresh.
+        let active = s.timeline.active
+        let running = active.filter { !$0.alerted }
+        let pending = active.filter(\.alerted)
+        keepClocksRunning(!running.isEmpty)
         if !testing {
             cues.selectAlternateAlert(s.alternateAlertSound)
-            let timedTask = s.timeline.active.contains { $0.kind == .task && !$0.alerted }
+            let timedTask = running.contains { $0.kind == .task }
             cues.updateFocus(s.focusSoundPreview || (s.focusMode && s.focusSoundsEnabled && timedTask) ? s.focusTrack : .off)
         }
-        // Each of these walks and sorts every stored row, history included, so read them once per refresh.
-        let pending = s.timeline.pending
         let dueDates = Dictionary(pending.map { ($0.id, $0.dueAt) }, uniquingKeysWith: { _, newest in newest })
         let newlyDue = dueDates.contains { knownDueDates[$0.key] != $0.value }
         knownDueDates = dueDates
