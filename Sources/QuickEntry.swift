@@ -16,7 +16,6 @@ struct QuickEntry: View {
     @ObservedObject var updates: WidgetUpdates
     let s: TimerState
     let app: Desktop
-    let ui: ComposerUI
     var focus: FocusState<Composer.Focus?>.Binding
     let transition: Animation?
     let submit: () -> Void
@@ -73,8 +72,6 @@ struct QuickEntry: View {
                             .accessibilityHint("Switches to the other")
                         HStack(spacing: 3) {
                             TextField("1", text: Binding(get: { s.draftTime }, set: { candidate in
-                                stressNote("set \(candidate)")
-                                ui.timeTyped = true
                                 let time = EntryText.time(candidate)
                                 if Due.allowsPartial(time) { s.draftTime = time }
                                 if s.draftTime != candidate { correctEditor(.time, showing: candidate) }

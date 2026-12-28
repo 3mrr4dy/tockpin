@@ -36,8 +36,6 @@ final class ComposerUI: ObservableObject {
     @Published var closeHovered = false
     /// Why the last attempt to start a timer failed.
     @Published var failure: String?
-    /// Whether the time was typed in since the field got the focus or was last selected for correcting.
-    var timeTyped = false
 }
 
 /// The whole tray: the add button, the running timers and the entry pill, with a hint below.
@@ -112,7 +110,7 @@ struct Composer: View {
             focus = suggested.map { $0 == .title ? .label : .time }
         }
         .onChange(of: focus) { _, newFocus in
-            if newFocus == .time { app.highlightDurationEditor { focus == .time && !(stressFix && ui.timeTyped) } } else { ui.timeTyped = false }
+            if newFocus == .time { app.highlightDurationEditor { focus == .time } }
         }
         .onChange(of: s.composerOpen) { _, open in
             if !open { focus = nil; ui.failure = nil }
@@ -198,7 +196,7 @@ struct Composer: View {
                     .transition(.scale(scale: 0.90).combined(with: .opacity))
                 }
                 if s.composerOpen {
-                    QuickEntry(updates: updates, s: s, app: app, ui: ui, focus: $focus, transition: transition, submit: submit)
+                    QuickEntry(updates: updates, s: s, app: app, focus: $focus, transition: transition, submit: submit)
                         .modifier(StatusClipOpen(progress: s.statusOpenProgress, part: .shell))
                         .scaleEffect(x: s.statusEntryCondensed ? 0.50 : 1, y: s.statusEntryCondensed ? 0.67 : 1)
                         .opacity(s.statusEntryCondensed ? 0.28 : 1)
@@ -225,8 +223,7 @@ struct Composer: View {
             if s.composerEditing {
                 // The time is what needs fixing, so select it.
                 focus = .time
-                ui.timeTyped = false
-                app.highlightDurationEditor { focus == .time && !(stressFix && ui.timeTyped) }
+                app.highlightDurationEditor { focus == .time }
             }
             return
         }

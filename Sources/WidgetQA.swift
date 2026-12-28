@@ -3,7 +3,6 @@ import Combine
 import SwiftUI
 
 var stressTrace: [String] = []
-var stressFix = false
 func stressNote(_ text: @autoclosure () -> String) {
     stressTrace.append("\(Int(ProcessInfo.processInfo.systemUptime * 1000) % 1_000_000) \(text())")
 }
@@ -111,20 +110,18 @@ extension Desktop {
             if busy > 0 { usleep(UInt32(Double.random(in: 0...busy) * 1_000_000)) }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), slow, .commonModes)
-        for fixed in [false, true] {
-        stressFix = fixed
-        for (label, settle, gap, load, posted, first) in [("as the check, very slow", 0.4, 0.1, 0.5, false, "2"), ("at once", 0.0, 0.1, 0.0, false, "2"),
-                                                          ("at once 15", 0.0, 0.1, 0.0, false, "1"), ("keys", 0.0, 0.08, 0.0, true, "2"),
-                                                          ("keys 15", 0.0, 0.08, 0.0, true, "1"), ("keys, slow", 0.0, 0.08, 0.06, true, "2")] {
-            let name = "\(fixed ? "FIXED" : "BEFORE") \(label)", wanted = first + "5"
+        for (name, settle, gap, load, posted) in [("as the check", 0.4, 0.1, 0.0, false), ("as the check, slow", 0.4, 0.1, 0.15, false),
+                                                  ("at once", 0.0, 0.1, 0.0, false), ("at once, slow", 0.0, 0.1, 0.06, false),
+                                                  ("keys", 0.0, 0.08, 0.0, true), ("keys, slow", 0.0, 0.08, 0.06, true),
+                                                  ("keys 0.2 s in, slow", 0.2, 0.08, 0.12, true)] {
             var wrong = 0, noEditor = 0
-            let runs = 20
+            let runs = 25
             for run in 0..<runs {
                 for row in s.timeline.active { s.finish(row) }
-                stressTrace = []
                 setComposer(false); setWidget(false)
                 busy = 0
                 spin(0.25)
+                stressTrace = []
                 busy = load
                 toggleFromWidgetShortcut()
                 stressNote("opened \(state())")
@@ -133,7 +130,7 @@ extension Desktop {
                 if fieldEditor == nil { noEditor += 1; continue }
                 stressNote("editor there \(state())")
                 if settle > 0 { spin(settle) }
-                for (latin, arabic, code) in [(first, first == "1" ? "١" : "٢", UInt16(first == "1" ? 18 : 19)), ("5", "٥", 23)] {
+                for (latin, arabic, code) in [("2", "٢", UInt16(19)), ("5", "٥", 23)] {
                     stressNote("before \(latin) \(state())")
                     if posted {
                         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -146,25 +143,18 @@ extension Desktop {
                     }
                     stressNote("after \(latin) \(state())")
                 }
-                let early = s.draftTime == wanted && fieldEditor?.string == wanted
+                let early = s.draftTime == "25" && fieldEditor?.string == "25"
                 busy = 0
-                if posted { pump(0.3) }
                 spin(0.6)
                 stressNote("settled \(state())")
-                let right = s.draftTime == wanted && fieldEditor?.string == wanted
-                if run == 0 {
-                    focusComposerText(); spin(0.3); stressNote("in the title \(state())")
-                    focusComposerText(duration: true); spin(0.3); stressNote("back in the time \(state())")
-                    s.draftTime = "0"; spin(0.1); press("\r", code: 36, in: widget); spin(0.3); stressNote("sent back \(state())")
-                }
+                let right = s.draftTime == "25" && fieldEditor?.string == "25"
                 if !right { wrong += 1 }
-                if (!right && wrong < 4) || run == 0 {
+                if !right || !early || run == 0 {
                     print("STRESS \(name) #\(run) \(right ? (early ? "right" : "right only later") : "WRONG")")
                     for line in stressTrace { print("STRESS   \(line)") }
                 }
             }
             print("STRESS SUMMARY \(name): \(wrong) wrong of \(runs), \(noEditor) without an editor")
-        }
         }
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), slow, .commonModes)
         setComposer(false); setWidget(false)
