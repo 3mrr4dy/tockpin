@@ -10,14 +10,25 @@ extension Desktop {
         eventReminders.save(later)
         func active(_ title: String) -> [Entry] { s.timeline.active.filter { $0.title == title } }
 
+        func openApp() {
+            var opened = false
+            let forward = eventWatcher.onEvent
+            eventWatcher.onEvent = { opened = true; forward($0) }
+            eventWatcher.appsChanged([app])
+            let asked = Date()
+            while !opened && Date().timeIntervalSince(asked) < 5 { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+            eventWatcher.onEvent = forward
+            check(opened, "an app that opens is noticed")
+        }
+
         let key = NSApp.keyWindow
-        eventWatcher.appsChanged([app])
+        openApp()
         let first = active("QA right away")
         check(first.count == 1 && first.first?.alerted == true && displayed == first.first?.id && !overlays.isEmpty,
-              "opening an app alerts at once")
+              "a right-away reminder alerts without waiting for the next tick")
         check(!widget.isVisible && !s.showWidget && NSApp.keyWindow === key, "an automatic reminder leaves the widget and the keyboard alone")
         eventWatcher.appsChanged([])
-        eventWatcher.appsChanged([app])
+        openApp()
         check(active("QA right away").count == 1, "the event does nothing while its alert waits")
         first.forEach { s.finish($0) }
         check(overlays.isEmpty, "answering an automatic reminder closes its alert")

@@ -3,11 +3,11 @@ import AppKit
 /// Watches for the Mac events a reminder can start from. None of this needs a macOS permission.
 @MainActor final class EventWatcher: NSObject {
     var onEvent: (MacEvent) -> Void = { _ in }
+    /// How long an app gets to come forward before it counts as opened.
+    private let appSettling = 1.0
     private(set) var tracker = ReturnTracker(locked: false)
     private var openApps = OpenApps(ids: [])
     private var observers: [Any] = []
-    private var settling: Timer?
-    private var activity: NSObjectProtocol?
 
     /// `startedUp`: this is the first launch since the Mac was turned on.
     func start(startedUp: Bool) {
@@ -42,26 +42,29 @@ import AppKit
     func note(_ change: ReturnTracker.Change) { report(tracker.note(change, at: Self.clock)) }
 
     func appsChanged(_ running: Set<String>) {
-        for id in openApps.update(running) { onEvent(.openedApp(id: id)) }
+        let opened = openApps.update(running)
+        guard !opened.isEmpty else { return }
+        // The list changes before the app comes forward, and the alert would lose the keyboard to it.
+        after(appSettling) { $0.report(opened.map { .openedApp(id: $0) }) }
     }
 
     private func report(_ events: [MacEvent]) {
-        settling?.invalidate(); settling = nil
         if let time = tracker.settlesAt {
-            // Without a visible window macOS may hold a clock back for much longer than this.
-            if activity == nil {
-                activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Checking whether the Mac is in use")
+            after(time - Self.clock) { watcher in
+                // Something else may have settled it, or asked for more time.
+                if let time = watcher.tracker.settlesAt, Self.clock >= time - 0.01 { watcher.settle() }
             }
-            let timer = Timer(timeInterval: max(0, time - Self.clock), repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.settle() }
-            }
-            settling = timer
-            RunLoop.main.add(timer, forMode: .common)
-        } else if let held = activity {
-            ProcessInfo.processInfo.endActivity(held)
-            activity = nil
         }
         events.forEach(onEvent)
+    }
+
+    private func after(_ seconds: TimeInterval, _ body: @escaping @MainActor (EventWatcher) -> Void) {
+        // Without a visible window macOS may hold the clock back for much longer than this.
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Something happened on this Mac")
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, seconds)) { [weak self] in
+            ProcessInfo.processInfo.endActivity(activity)
+            MainActor.assumeIsolated { if let self { body(self) } }
+        }
     }
 
     private func settle() {
