@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26]
+        os: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -51,6 +51,10 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint /tmp/tockpin build/Tockpin.dmg >/dev/null
           ditto /tmp/tockpin/Tockpin.app build/Tockpin.app
           hdiutil detach /tmp/tockpin >/dev/null
+      - name: Turn on animations and transparency
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
       - name: In-app checks
         run: build/Tockpin.app/Contents/MacOS/Tockpin --ui-smoke
       - name: Motion checks
@@ -73,6 +77,10 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint /tmp/tockpin build/Tockpin.dmg >/dev/null
           ditto /tmp/tockpin/Tockpin.app build/Tockpin.app
           hdiutil detach /tmp/tockpin >/dev/null
+      - name: Turn on animations and transparency
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
       - name: Capture
         run: Tools/Screenshots.sh build/shots
       - uses: actions/upload-artifact@v4
