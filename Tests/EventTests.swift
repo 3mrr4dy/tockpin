@@ -18,7 +18,7 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         try files.setAttributes([.posixPermissions: writable ? 0o755 : 0o555], ofItemAtPath: url.deletingLastPathComponent().path)
     }
     /// Stands in for the timers.
-    final class Timers {
+    @MainActor final class Timers {
         var started: [(title: String, due: Date)] = [], active = Set<UUID>(), refuses = false
         func attach(_ reminders: EventReminders) {
             reminders.isActive = { self.active.contains($0) }
