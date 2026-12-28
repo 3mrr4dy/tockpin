@@ -8,6 +8,7 @@ import Foundation
     private var deliveries: [UUID: Task<Void, Never>] = [:]
     private var reportedFailure: String?
     private static let postedKey = "postedAlerts"
+    var onPosted: (UUID) -> Void = { _ in }
 
     init(state: TimerState, service: NotificationService) {
         s = state
@@ -50,6 +51,7 @@ import Foundation
             }
             log.finish(row.id, posted: true)
             rememberPosted()
+            onPosted(row.id)
             if reportedFailure != nil && s.error == reportedFailure { s.error = nil }
             reportedFailure = nil
         } catch {

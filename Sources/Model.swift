@@ -15,6 +15,12 @@ struct Entry: Codable, Identifiable, Equatable {
     var endedAt: Date?
     var cancelled = false
     var reminderID: String?
+    /// Started by an event on the Mac, not by the person.
+    var automatic: Bool?
+
+    func isDue(at now: Date) -> Bool { alerted || dueAt <= now }
+    /// Alerted the moment it was started, so perhaps in the middle of what the person was doing.
+    var interrupts: Bool { automatic == true && dueAt <= createdAt }
 }
 struct Timeline {
     /// In the order they were added.
@@ -36,7 +42,11 @@ struct Timeline {
     }
     var rows: [Entry] { history.reversed() + running }
     var active: [Entry] { running.sorted { $0.dueAt < $1.dueAt } }
-    var lastCancellableReminder: Entry? { running.last { $0.kind == .reminder && !$0.alerted } }
+    /// One the person started, before any that started by itself.
+    var lastCancellableReminder: Entry? {
+        let reminders = running.filter { $0.kind == .reminder && !$0.alerted }
+        return reminders.last { $0.automatic != true } ?? reminders.last
+    }
     var pending: [Entry] { active.filter(\.alerted) }
     var statusEntry: Entry? {
         let entries = active
@@ -72,6 +82,20 @@ struct Timeline {
         row.endedAt = now; row.cancelled = cancelled; row.alerted = false
         history.insert(row, at: history.firstIndex { Self.newerFirst(row, $0) } ?? history.endIndex)
         unsavedHistory.append(row)
+    }
+    /// Starts a timer for an event on the Mac, in place of the one its last event left.
+    /// `takesSyncID`: along with the Apple reminder linked to that one.
+    mutating func startAutomatic(_ title: String, _ kind: Kind, due: Date, replacing last: UUID?, takesSyncID: Bool = false, now: Date) -> Entry {
+        var row = add(title, kind, due: due, now: now)
+        row.automatic = true
+        if takesSyncID, let last, let link = entry(last)?.reminderID {
+            setSyncID(last, nil)
+            row.reminderID = link
+        }
+        running[running.count - 1] = row
+        if let last, running.contains(where: { $0.id == last }) { finish(last, cancelled: true, now: now) }
+        reconcile(at: now)
+        return row
     }
     /// Starts an ended reminder again. An Apple reminder linked to it moves along.
     mutating func remindAgain(_ row: Entry, seconds: Double, now: Date = Date()) -> Entry {

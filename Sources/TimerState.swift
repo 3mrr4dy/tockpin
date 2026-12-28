@@ -166,6 +166,10 @@ enum ComposerField: Equatable { case title, duration }
     private var unsaved = false
     private var saveFailure: String?
     private var inFlight = Set<UUID>()
+    /// Whether an Apple reminder is still there and not ticked off.
+    lazy var isOpenInReminders: (String) -> Bool = { [eventStore] in
+        (eventStore.calendarItem(withIdentifier: $0) as? EKReminder)?.isCompleted == false
+    }
 
     init(url: URL, prefs: UserDefaults) {
         self.url = url; self.prefs = prefs; store = TimelineStore(url: url)

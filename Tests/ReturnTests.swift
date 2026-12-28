@@ -57,7 +57,43 @@ func runReturnTests() throws {
     check(same(play(from: ReturnTracker(locked: true), [(0, .startedUp), (60, .unlocked)], locked: { $0 < 60 }), [(60, .startedUp), (60, .unlocked)]) &&
           same(play([(0, .startedUp)], locked: { _ in false }), [(settling, .startedUp)]), "turning the Mac on is reported once somebody is there")
 
-    var apps = OpenApps(ids: ["com.example.open"])
-    check(apps.update(["com.example.open", "com.example.new"]) == ["com.example.new"] && apps.update(["com.example.open"]).isEmpty &&
-          apps.update(["com.example.open", "com.example.new"]) == ["com.example.new"], "an app counts as opened when it wasn't running")
+    // Only the displays were off
+    check(same(play([(0, .displaysSlept), (60, .displaysWoke)], locked: { _ in false }), [(60 + settling, .woke)]) &&
+          same(play([(0, .displaysSlept), (59, .displaysWoke), (70, .displaysSlept), (90, .displaysWoke)], locked: { _ in false }), []),
+          "displays that were off for a minute count as waking up, a shorter pause doesn't")
+    check(same(play([(0, .locked), (1, .displaysSlept), (400, .displaysWoke), (415, .displaysSlept), (900, .displaysWoke), (960, .unlocked)], locked: { $0 < 960 }),
+               [(960, .woke), (960, .unlocked)]) &&
+          same(play([(0, .locked), (1, .displaysSlept), (900, .unlocked), (900.4, .displaysWoke)], locked: { $0 < 900 }), [(900, .woke), (900, .unlocked)]),
+          "displays that come on behind the lock screen are one return with the unlock")
+    check(same(play([(0, .displaysSlept), (900, .woke), (903, .displaysWoke), (907, .displaysSlept), (908, .displaysWoke)], locked: { _ in false }, asleep: { $0 < 903 }),
+               [(903 + settling, .woke)]), "a Mac and its displays that both slept wake once")
+    check(same(play([(100, .woke)], locked: { _ in false }, asleep: { $0 < 108 }), [(100 + settling + 2 * ReturnTracker.rechecking, .woke)]),
+          "displays that are off without a notification are read again until they are on")
+
+    // Whether an event is on its way
+    do {
+        var tracker = ReturnTracker(locked: false)
+        check(!tracker.expects(.woke, at: 0) && !tracker.expects(.unlocked, at: 0) && !tracker.expects(.startedUp, at: 0), "nothing is expected while the person is here")
+        _ = tracker.note(.displaysSlept, at: 10)
+        check(!tracker.expects(.woke, at: 40) && tracker.expects(.woke, at: 70), "a wake is expected once the displays were off for a minute")
+        _ = tracker.note(.locked, at: 80)
+        check(tracker.expects(.unlocked, at: 80), "an unlock is expected while the Mac is locked")
+        _ = tracker.note(.displaysWoke, at: 100)
+        check(tracker.expects(.woke, at: 100), "the wake is still expected behind the lock screen")
+        _ = tracker.note(.unlocked, at: 110)
+        check(!tracker.expects(.woke, at: 110) && !tracker.expects(.unlocked, at: 110), "and no longer once both came")
+        _ = tracker.note(.woke, at: 500)
+        check(tracker.expects(.unlocked, at: 500), "a wake may lead to a lock screen")
+        _ = tracker.settle(locked: false, displaysAsleep: false, at: 502)
+        check(!tracker.expects(.unlocked, at: 502), "until it is known that there is none")
+        _ = tracker.note(.switchedAway, at: 600); _ = tracker.note(.locked, at: 601)
+        check(!tracker.expects(.unlocked, at: 602), "coming back from another user isn't an unlock")
+    }
+
+    let open: Set = ["com.example.open"], both: Set = ["com.example.open", "com.example.new"]
+    var apps = OpenApps(ids: open)
+    check(apps.update(both, at: 0) == ["com.example.new"] && apps.update(open, at: 100).isEmpty &&
+          apps.update(both, at: 111) == ["com.example.new"], "an app counts as opened when it wasn't running")
+    check(apps.update(open, at: 200).isEmpty && apps.update(both, at: 205).isEmpty && apps.update(both, at: 300).isEmpty,
+          "an app that relaunches itself doesn't")
 }
