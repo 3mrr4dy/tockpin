@@ -80,9 +80,18 @@ These work in the widget after you click it or open it with ⌃⌥Space:
 
 ## Reminders that start by themselves
 
-In **Settings → Automatic**, set a reminder to start when you open an app, or when you turn on, wake or unlock your Mac. It can alert you right away or after a while: turn on the Mac, and half an hour later it says *Review messages*. One that waits runs like any other timer, so you can see it in the menu bar and cancel it.
+In **Settings → Automatic**, or with **Automatic Reminders…** in the right-click menu, set a reminder to start when something happens on your Mac. It can alert you right away or later: turn on the Mac, and half an hour later it says *Review messages*. One that waits runs like any other timer, so you can see it in the menu bar and cancel it.
 
-An app counts when it starts, not when you switch to it. For **I turn on this Mac**, Tockpin has to launch at login, and the page has the switch for it.
+| Starts when | Counts |
+| --- | --- |
+| I open an app | The app opens, not when you switch to it. If it's already open, quit it with **⌘Q** first. |
+| I turn on this Mac | Only after a shutdown or restart. For opening the lid, choose **This Mac wakes up**. |
+| This Mac wakes up | The Mac wakes from sleep, or its screen comes back on after at least a minute. If it's locked, once you unlock it. |
+| I unlock this Mac | Every unlock, even after a short break. |
+
+**Once a day** means the first time each day. Tockpin has to be running to notice any of this, so turn on **Launch at login**. For **I turn on this Mac** it's required, and the page has the switch for it.
+
+Not sure where an alert came from? While its timer is in the right-click menu, open it there and choose **Edit Automatic Reminder…**. Turning a reminder off, or deleting it, also stops a timer it started that isn't due yet.
 
 ## Alerts
 
@@ -115,7 +124,7 @@ If you turn on **Sync with Apple Reminders**, your timers go into a Tockpin list
 
 That leaves your timers and settings in place in case you come back. To remove them too, choose **Go → Go to Folder…** in the Finder and delete these. The last one isn't on every Mac.
 
-- `~/Library/Application Support/Tockpin`: running timers (`ledger.json`) and history (`ledger-history.jsonl`)
+- `~/Library/Application Support/Tockpin`: running timers (`ledger.json`), history (`ledger-history.jsonl`) and automatic reminders with the names of their apps (`event-reminders.json`)
 - `~/Library/Preferences/com.amrrady.tockpin.plist`: settings
 - `~/Library/Saved Application State/com.amrrady.tockpin.savedState`: window positions kept by macOS
 

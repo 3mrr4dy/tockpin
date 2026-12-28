@@ -18,12 +18,12 @@ extension Desktop {
             let today = Date().addingTimeInterval(-60), yesterday = Date().addingTimeInterval(-86400)
             for row in [EventReminder(title: "Review client messages", trigger: .startsUp, delay: 30),
                         EventReminder(title: "راجع مواعيد النهارده", trigger: .opensApp(id: "com.apple.iCal", name: "Calendar"),
-                                      frequency: .oncePerDay, lastStarted: today),
+                                      frequency: .oncePerDay, lastStarted: today, lastTimer: UUID()),
                         EventReminder(title: "Close the tabs left over from yesterday before opening any new ones, and answer Sara about the offer",
                                       trigger: .opensApp(id: "com.apple.Safari", name: "Safari"), delay: 5, frequency: .oncePerDay),
                         EventReminder(title: "Commit before lunch", trigger: .opensApp(id: "com.example.editor", name: "Panorama Studio Code"), delay: 90),
                         EventReminder(title: "Check the backup", trigger: .opensApp(id: "com.apple.DiskUtility", name: "Disk Utility and Its Friends"),
-                                      delay: 90, frequency: .oncePerDay, lastStarted: yesterday),
+                                      delay: 90, frequency: .oncePerDay, lastStarted: yesterday, lastTimer: UUID()),
                         EventReminder(title: "Stand up and stretch", trigger: .unlocks, delay: 50, isOn: false)] {
                 eventReminders.save(row)
             }
