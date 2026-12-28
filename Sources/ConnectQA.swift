@@ -5,11 +5,14 @@ extension Desktop {
     func showConnectFixture(_ scene: String) -> Bool {
         func links(_ histories: [[AssistantLink.Event]]) {
             let links = histories.map { $0.reduce(into: AssistantLink()) { $0.handle($1) } }
-            window("Assistant states", size: NSSize(width: 1000, height: 560), view: LazyVGrid(
-                columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10
-            ) {
-                ForEach(links.indices, id: \.self) { HostedCard(link: links[$0], hosted: self.hostedMac) }
-            }.padding(12).frame(maxHeight: .infinity, alignment: .top))
+            let half = (links.count + 1) / 2
+            window("Assistant states", size: NSSize(width: 994, height: 640), view: HStack(alignment: .top, spacing: 10) {
+                ForEach([0..<half, half..<links.count], id: \.self) { column in
+                    VStack(spacing: 8) {
+                        ForEach(column, id: \.self) { HostedCard(link: links[$0], hosted: self.hostedMac) }
+                    }.frame(width: 480)
+                }
+            }.padding(12).frame(width: 994, height: 640, alignment: .top))
         }
         let approved: [AssistantLink.Event] = [.begin("Claude"), .browserOpened, .asked("Claude"), .decided,
                                                .linked("Claude", fresh: true, saved: true)]
@@ -19,6 +22,7 @@ extension Desktop {
                    view: WelcomeView(s: s, app: self, step: Int(scene.suffix(1)) ?? 0))
         case "settings-banner":
             s.fullScreen = false
+            s.prefs.removeObject(forKey: "fullScreen") // Later scenes share these preferences.
             s.settingsTab = 2
             settings()
         case "settings-error":

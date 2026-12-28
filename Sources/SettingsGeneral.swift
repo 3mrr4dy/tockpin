@@ -55,7 +55,7 @@ extension Preferences {
             SettingsRule()
             HStack {
                 Link("GitHub", destination: Self.project)
-                Link("Report a Problem", destination: Self.project.appendingPathComponent("issues"))
+                Link("Report a Problem", destination: Self.project.appendingPathComponent("issues")).padding(.leading, 6)
                 Spacer()
                 Button("Privacy") { ui.showPrivacy = true }
                 Button("Welcome Guide") { app.showWelcome() }
