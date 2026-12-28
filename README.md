@@ -147,4 +147,8 @@ open build/Tockpin.app
 | `docs/` | How to make a release, and notes on parts not offered yet |
 | `HostedPilot/`, `RemoteMCP/` | A connection service [this version doesn't use](docs/ASSISTANTS.md) |
 
+## License
+
+Tockpin is open source under the [MIT License](LICENSE).
+
 The bundled [Hugeicons](https://hugeicons.com/) artwork keeps its [own license](Resources/Hugeicons/LICENSE).
