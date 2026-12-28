@@ -17,4 +17,9 @@ for scene in widget history; do shoot "$scene-dark" --scene=$scene --dark; done
 tabs=(general widget notifications focus assistants shortcuts about)
 for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
 shoot settings-widget-dark --settings-tab=1 --dark
+defaults write com.apple.universalaccess reduceTransparency -bool true
+for scene in timers widget composer invalid; do shoot "opaque-$scene" --scene=$scene; done
+shoot opaque-widget-dark --scene=widget --dark
+defaults write com.apple.universalaccess reduceTransparency -bool false
+for scene in timers widget composer invalid timer-menu; do shoot "frozen-$scene" --scene=$scene --frozen; done
 ls "$out"
