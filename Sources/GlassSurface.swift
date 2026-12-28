@@ -5,12 +5,13 @@ struct Surface: ViewModifier {
     let style: String
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         if reduceTransparency {
             content
                 .background(Color(white: scheme == .dark ? 0.14 : 0.93), in: Capsule())
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.2), lineWidth: 0.65).allowsHitTesting(false) }
+                .overlay { Capsule().strokeBorder(.primary.opacity(contrast == .increased ? 0.6 : 0.2), lineWidth: 0.65).allowsHitTesting(false) }
         } else if #available(macOS 26.0, *), style == "Liquid Glass" {
             content.foregroundStyle(.white).background {
                 ClearDesktopGlass(radius: 17).allowsHitTesting(false)
@@ -33,7 +34,16 @@ struct QuickEntrySurface: ViewModifier {
     var rubberRim = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
+    /// White edges disappear on an opaque light fill, so without transparency the edge takes the text's color.
+    private func filledRim(dark: Bool) -> LinearGradient {
+        let opaqueEdge: Double = contrast == .increased ? 0.6 : 0.2
+        let colors: [Color] = reduceTransparency
+            ? [.primary.opacity(opaqueEdge), .primary.opacity(opaqueEdge)]
+            : [.white.opacity(dark ? 0.23 : 0.74), .white.opacity(dark ? 0.12 : 0.30)]
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
     private var glassRim: LinearGradient {
         LinearGradient(colors: [.white.opacity(0.40), .white.opacity(0.10)],
                        startPoint: .top, endPoint: .bottom)
@@ -71,10 +81,7 @@ struct QuickEntrySurface: ViewModifier {
                 }
             }
             .overlay {
-                shape.stroke(LinearGradient(colors: [
-                    .white.opacity(dark ? 0.23 : 0.74),
-                    .white.opacity(dark ? 0.12 : 0.30)
-                ], startPoint: .top, endPoint: .bottom), lineWidth: 1.15)
+                shape.stroke(filledRim(dark: dark), lineWidth: 1.15)
                     .clipShape(shape)
                     .allowsHitTesting(false)
             }

@@ -61,6 +61,9 @@ struct TimerRing: View {
                 .accessibilityValue(reading.spoken)
                 .accessibilityHint("Opens a menu to \(row.finishLabel.lowercased()) it or add time")
                 .accessibilityAction(named: row.finishLabel) { finish() }
+                .accessibilityActions {
+                    if row.kind == .task { Button("Cancel") { withAnimation(transition) { s.finish(row, cancel: true) } } }
+                }
                 .popover(isPresented: Binding(get: { ui.timerActions == row.id && s.showWidget },
                     set: { showing in if !showing { closeMenu() } }),
                     arrowEdge: app.timerMenuEdge()) {
@@ -80,9 +83,10 @@ struct TimerRing: View {
                         .foregroundStyle(Color.primary)
                         .frame(width: 14, height: 14)
                         .background(.regularMaterial, in: Circle())
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .offset(x: 5, y: -5)
+                .offset(x: 10, y: -10)
                 .accessibilityLabel("Cancel \(row.title)")
                 .transition(transition == nil ? .identity : .scale(scale: 0.80).combined(with: .opacity))
             }
@@ -107,7 +111,7 @@ struct TimerRing: View {
 
     private var taskCard: some View {
         HStack(spacing: QuickGeometry.taskCardSpacing) {
-            Text(row.title)
+            TimerTitle(row.title)
                 .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -159,8 +163,9 @@ private struct TimerMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).fontWeight(.medium).lineLimit(2)
+                TimerTitle(row.title).fontWeight(.medium).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: EntryText.readsRightToLeft(row.title) ? .trailing : .leading)
                 Text(endTime).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)

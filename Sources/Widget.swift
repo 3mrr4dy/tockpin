@@ -1,6 +1,15 @@
 import Accessibility
 import SwiftUI
 
+/// A timer's title on one line of text, laid out in the direction its first word reads.
+struct TimerTitle: View {
+    private let title: String
+    init(_ title: String) { self.title = EntryText.oneLine(title) }
+    var body: some View {
+        Text(title).environment(\.layoutDirection, EntryText.readsRightToLeft(title) ? .rightToLeft : .leftToRight)
+    }
+}
+
 struct WidgetCanvas: View {
     @StateObject private var updates: WidgetUpdates
     private let s: TimerState
@@ -42,11 +51,26 @@ struct Composer: View {
     private var transition: Animation? {
         s.animateWidget && !reduceMotion ? .spring(response: 0.35, dampingFraction: 0.83) : nil
     }
-    private var hint: String? {
-        if let failure = ui.failure { return failure }
+    /// The line under the entry. `short` is for the narrow, unopened entry; `detail` is the tooltip.
+    private var hint: (text: String, short: String, detail: String)? {
+        if let failure = ui.failure {
+            return ("Couldn’t save, so the timer didn’t start.", "Couldn’t save. Timer not started.", failure)
+        }
         guard s.invalidTime else { return nil }
         let typed = s.draftTime.trimmingCharacters(in: .whitespaces)
-        return s.elapsedClockTime ? "\(typed) has already passed today." : "Enter minutes, 1h 15m, or a time like 14:30."
+        if s.elapsedClockTime {
+            let passed = "\(typed) has already passed today."
+            return (passed, passed, passed)
+        }
+        if let hours = typed.lowercased().firstMatch(of: /^([0-9.]+)\s*h/), let count = Double(hours.1), count >= 24 {
+            let limit = "The longest timer is 24 hours."
+            return (limit, limit, limit)
+        }
+        let examples = "Enter minutes, 1h 15m, or a time like 14:30."
+        return (examples, "Try 25, 1h 15m or 14:30.", examples)
+    }
+    private func hintLine(_ text: String) -> some View {
+        Text(text).font(.caption2).lineLimit(1).truncationMode(.tail)
     }
     var body: some View {
         VStack(spacing: 4) {
@@ -59,7 +83,7 @@ struct Composer: View {
             .frame(height: 38)
             if let row = s.selectedHoverRow {
                 HStack(spacing: 7) {
-                    Text(row.title).font(.system(size: 11, weight: .medium))
+                    TimerTitle(row.title).font(.system(size: 11, weight: .medium))
                         .lineLimit(1).truncationMode(.tail)
                     Text("·").foregroundStyle(.secondary)
                     Text(row.dueAt.formatted(date: .omitted, time: .shortened))
@@ -73,9 +97,9 @@ struct Composer: View {
                 .offset(x: s.hoverOffset(row)).allowsHitTesting(false)
                 .transition(.opacity)
             } else if let hint {
-                Text(hint).font(.caption2).lineLimit(1).truncationMode(.tail)
+                ViewThatFits(in: .horizontal) { hintLine(hint.text); hintLine(hint.short) }
                     .padding(.horizontal, 6).modifier(Surface(style: s.glassStyle))
-                    .help(hint)
+                    .help(hint.detail)
             }
         }
         .allowsHitTesting(s.showWidget)
@@ -90,7 +114,10 @@ struct Composer: View {
         .onChange(of: s.composerOpen) { _, open in
             if !open { focus = nil; ui.failure = nil }
         }
-        .onChange(of: s.draftTime) { _, _ in s.invalidTime = false; ui.failure = nil }
+        .onChange(of: s.draftTime) { _, _ in
+            s.invalidTime = false; ui.failure = nil
+            if s.composerEditing { app.adjustComposerWidth() }
+        }
         .onChange(of: s.draftTitle) { _, _ in ui.failure = nil }
         .onExitCommand { app.closeQuickEntry() }
         .onKeyPress { press in
@@ -201,6 +228,6 @@ struct Composer: View {
         announceHint()
     }
     private func announceHint() {
-        if let hint { AccessibilityNotification.Announcement(hint).post() }
+        if let hint { AccessibilityNotification.Announcement(hint.text).post() }
     }
 }

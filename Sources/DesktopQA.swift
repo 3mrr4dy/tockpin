@@ -38,6 +38,7 @@ extension Desktop {
             }
         case "timers", "timer-menu", "late", "save-failed":
             showWidgetFixture(scene)
+        case let name where name.hasPrefix("entry-"): showWidgetFixture(name)
         case "alert", "alert-task":
             s.create("Take the bread out of the oven", due: Date().addingTimeInterval(-1),
                      kind: scene == "alert" ? .reminder : .task)

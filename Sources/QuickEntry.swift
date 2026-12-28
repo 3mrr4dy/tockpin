@@ -9,6 +9,7 @@ struct QuickEntry: View {
     var focus: FocusState<Composer.Focus?>.Binding
     let transition: Animation?
     let submit: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var dueTime: String {
         Due.parse(s.draftTime, now: s.now)?.formatted(date: .omitted, time: .shortened) ?? ""
@@ -52,7 +53,7 @@ struct QuickEntry: View {
                     HStack(spacing: 8) {
                         Button {
                             withAnimation(transition) { s.mode = s.mode == .reminder ? .task : .reminder }
-                        } label: { modeGlyph }
+                        } label: { modeGlyph.contentShape(Rectangle().inset(by: -5)) }
                             .buttonStyle(.plain)
                             .quickEntryCursor(.pointingHand)
                             .accessibilityLabel("Reminder or task")
@@ -60,6 +61,7 @@ struct QuickEntry: View {
                             .accessibilityHint("Switches to the other")
                         HStack(spacing: 3) {
                             TextField("1", text: Binding(get: { s.draftTime }, set: { candidate in
+                                let candidate = EntryText.time(candidate)
                                 if Due.allowsPartial(candidate) { s.draftTime = candidate }
                             }))
                             .textFieldStyle(.plain).focused(focus, equals: .time)
@@ -68,8 +70,9 @@ struct QuickEntry: View {
                             .onSubmit(submit)
                             .font(.system(size: 13, weight: .medium))
                             .accessibilityLabel("Minutes, a duration or a clock time")
+                            .accessibilityHint(dueTime.isEmpty ? "" : "Ends at \(dueTime)")
                             if focus.wrappedValue != .time, Int(s.draftTime) != nil {
-                                Button { app.focusComposerText(duration: true) } label: { minuteCaption }
+                                Button { app.focusComposerText(duration: true) } label: { minuteCaption.contentShape(Rectangle().inset(by: -4)) }
                                     .buttonStyle(.plain)
                                     .quickEntryCursor(.iBeam)
                                     .accessibilityLabel("Edit minutes")
@@ -105,8 +108,9 @@ struct QuickEntry: View {
                 }
             }
             if s.composerEditing {
-                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { s.draftTitle = $0 }))
+                TextField(s.mode == .reminder ? "Reminder…" : "Task…", text: Binding(get: { s.draftTitle }, set: { s.draftTitle = EntryText.oneLine($0) }))
                     .font(.system(size: 13, weight: .medium)).textFieldStyle(.plain)
+                    .environment(\.layoutDirection, EntryText.readsRightToLeft(s.draftTitle) ? .rightToLeft : .leftToRight)
                     .focused(focus, equals: .label)
                     .accessibilityLabel("Title")
                     .onAppear { if s.composerField == .title { focus.wrappedValue = .label } }
@@ -116,7 +120,8 @@ struct QuickEntry: View {
                     .transition(contentTransition)
                 Button(action: submit) {
                     RoundedIcon(.enter, size: 15)
-                        .frame(width: 20)
+                        .frame(width: 20, height: 30)
+                        .contentShape(Rectangle().inset(by: -2))
                 }.buttonStyle(.plain).opacity(s.draftTitle.isEmpty ? 0.22 : 0.72)
                     .quickEntryCursor(.pointingHand)
                     .accessibilityLabel("Start")
@@ -129,7 +134,8 @@ struct QuickEntry: View {
                         let etaProgress = s.scrubProgress ?? Double(s.draftMinutes)
                         if etaProgress > 15 {
                             Text("·  " + dueTime)
-                                .font(.system(size: 12, weight: .medium)).foregroundStyle(.tertiary)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(contrast == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                                 .lineLimit(1)
                                 .opacity(DurationScrub.etaOpacity(etaProgress))
                         }

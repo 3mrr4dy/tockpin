@@ -11,6 +11,7 @@ extension Desktop {
                                            isARepeat: false, keyCode: code) else { return }
         if flags.contains(.command) { _ = window.performKeyEquivalent(with: event) } else { window.sendEvent(event) }
     }
+    private var fieldEditor: NSTextView? { widget.firstResponder as? NSTextView }
     private var timerMenuWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") }
     }
@@ -19,7 +20,50 @@ extension Desktop {
         func later(_ delay: Double, _ step: @escaping @MainActor () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(step) }
         }
+        let landlord = "اتصل بـ Sara بخصوص عقد الشقة رقم 12"
+        func cards(_ task: String, _ reminder: String, minutes: Double) {
+            s.create(reminder, due: Date().addingTimeInterval(minutes * 60 - 5), kind: .reminder)
+            s.create(task, due: Date().addingTimeInterval(1495), kind: .task)
+            setWidget(true)
+            later(0.8) {
+                self.s.hoverEntry = self.s.widgetRings.first { $0.kind == .reminder }?.id
+                self.layoutWidget(animated: false)
+            }
+        }
         switch scene {
+        case "entry-arabic":
+            showComposer()
+            s.draftTitle = landlord
+            later(0.5) { self.focusComposerText(duration: true) }
+            later(1) { self.fieldEditor?.insertText("٢٥", replacementRange: NSRange(location: 0, length: 1)) }
+        case "entry-arabic-title":
+            showComposer()
+            later(0.5) { self.fieldEditor?.insertText("اتصل بالبنك", replacementRange: NSRange(location: 0, length: 0)) }
+        case "entry-arabic-card": cards(landlord, "راجع عرض السعر مع Omar قبل الساعة 5", minutes: 40)
+        case "entry-arabic-menu":
+            s.create(landlord, due: Date().addingTimeInterval(1495), kind: .reminder)
+            setWidget(true)
+            later(0.8) { self.widget.makeKeyAndOrderFront(nil); self.press("1", code: 18, .command, in: self.widget) }
+        case "entry-long":
+            cards("🧑‍🍳 Take the bread out\nand let it rest for a while", "📦 Send the parcel\nbefore the post office closes today", minutes: 1440)
+            showComposer()
+            s.draftTime = "1h 15m 30"
+            adjustComposerWidth()
+            later(0.5) { self.fieldEditor?.insertText("Milk\nEggs\nFlour", replacementRange: NSRange(location: 0, length: 0)) }
+        case "entry-contrast", "entry-frosted":
+            if scene == "entry-contrast" { NSApp.appearance = NSAppearance(named: .accessibilityHighContrastAqua) }
+            else { s.glassStyle = "Frozen Blur" }
+            cards("Review the draft", "Call the landlord", minutes: 40)
+            showComposer()
+            s.draftTime = "25"
+            adjustComposerWidth()
+            // Half bright and half dark, to see the cards against both.
+            let area = widget.frame.insetBy(dx: -60, dy: -30)
+            let backdrop = NSWindow(contentRect: area, styleMask: .borderless, backing: .buffered, defer: false)
+            backdrop.isReleasedWhenClosed = false
+            backdrop.contentView = NSHostingView(rootView: HStack(spacing: 0) { Color.white; Color(red: 0.1, green: 0.2, blue: 0.4) })
+            backdrop.orderFrontRegardless()
+            widget.orderFrontRegardless()
         case "timers", "timer-menu":
             for minutes in [4, 9, 18, 32, 47, 63, 80].prefix(scene == "timers" ? 7 : 2) {
                 s.create(minutes == 4 ? "Take the bread out of the oven" : "Example \(minutes)",
@@ -68,7 +112,37 @@ extension Desktop {
             check(s.timeline.history.first?.id == first?.id && s.timeline.history.first?.cancelled == true,
                   "a reminder can be stopped from its menu with the keyboard")
             check(timerMenuWindow == nil, "the menu closes once it has stopped the timer")
+            check(widget.isKeyWindow, "the widget has the keyboard again after its menu stops a timer")
         } else { check(false, "Command-1 opens the first timer's menu") }
+
+        for row in s.timeline.active { s.finish(row) }
+        toggleFromWidgetShortcut()
+        spin(0.4)
+        func type(_ text: String) {
+            guard let editor = fieldEditor else { return }
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            spin(0.1)
+        }
+        type("٢"); type("٥")
+        check(s.draftTime == "25" && fieldEditor?.string == "25", "Arabic digits are read as the time")
+        type("x")
+        check(s.draftTime == "25" && fieldEditor?.string == "25", "a letter that can't be part of a time is not shown")
+        press("\t", code: 48, in: widget)
+        spin(0.2)
+        type("اتصل"); type(" Sara")
+        check(s.draftTitle == "اتصل Sara" && fieldEditor?.string == s.draftTitle, "Tab reaches the title, and typing Arabic keeps the caret")
+        type("\nغدا")
+        check(s.draftTitle == "اتصل Sara غدا" && fieldEditor?.string == s.draftTitle, "pasted lines join into one")
+        press("\r", code: 36, in: widget)
+        spin(0.5)
+        check(s.timeline.active.first?.title == "اتصل Sara غدا", "Return in the title starts the timer")
+        press("1", code: 18, .command, in: widget)
+        spin(0.6)
+        check(timerMenuWindow != nil, "Command-1 opens the menu of the timer just started")
+        if let menu = timerMenuWindow { press("\u{1B}", code: 53, in: menu) }
+        spin(0.6)
+        check(timerMenuWindow == nil && widget.isKeyWindow, "Escape closes the menu and returns the keyboard to the widget")
+        s.mode = .reminder
 
         setWidget(false)
         spin(0.2)
