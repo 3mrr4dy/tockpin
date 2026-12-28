@@ -60,6 +60,7 @@ extension Desktop {
         case "settings":
             s.settingsTab = argument("settings-tab").flatMap { Int($0) } ?? 0
             settings()
+        case let name where showConnectFixture(name): break
         default:
             s.create("Example reminder", due: Date().addingTimeInterval(241), kind: .reminder)
             s.create("Review draft", due: Date().addingTimeInterval(1081), kind: .task)

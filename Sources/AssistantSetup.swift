@@ -99,7 +99,7 @@ struct AssistantSetupGuide: View {
                 }
                 .padding(10)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                if connection.status != "Connected" {
+                if connection.status != .connected {
                     Label("This Mac is not online yet. Your assistant won’t be able to run timers until it connects.",
                           systemImage: "exclamationmark.circle")
                         .font(.callout).foregroundStyle(.secondary)

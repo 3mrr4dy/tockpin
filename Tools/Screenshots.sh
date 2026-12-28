@@ -14,6 +14,7 @@ shoot() {
 }
 for scene in widget timers timer-menu composer drag editor invalid late save-failed alert alert-task history upcoming welcome menu; do shoot "$scene" --scene=$scene; done
 for scene in widget history; do shoot "$scene-dark" --scene=$scene --dark; done
+for scene in welcome-1 welcome-2 welcome-3 settings-banner settings-error assistant-asking assistant-paired; do shoot "$scene" --scene=$scene; done
 tabs=(general widget notifications focus assistants shortcuts about)
 for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
 shoot settings-widget-dark --settings-tab=1 --dark

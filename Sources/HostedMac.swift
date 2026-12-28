@@ -1,8 +1,8 @@
 import AppKit
+import Combine
 import CryptoKit
 import LocalAuthentication
 import Security
-import SwiftUI
 
 // The hosted service is the default way to connect an assistant. A release names it with the
 // TockpinHostedOrigin key in Info.plist; a private pilot build can still bundle HostedPilotConfig.plist
@@ -56,11 +56,6 @@ private func hostedSecret() throws -> String {
     return Data(buffer).hostedHex
 }
 
-private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-}
-
 @MainActor final class HostedMac: ObservableObject {
     struct Saved: Codable {
         let origin: URL
@@ -77,30 +72,34 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
     }
     private struct Poll: Decodable { let consent: HostedConsent }
     private struct LinkState: Decodable { let assistantConnected: Bool }
+    private struct Reply {
+        let status: Int
+        let body: Data
+        var ok: Bool { status == 200 && body.count <= 4096 }
+        func value(_ name: String) -> String? { (try? JSONDecoder().decode([String:String].self,from:body))?[name] }
+    }
 
-    @Published private(set) var status = "Not connected"
+    @Published private(set) var link = AssistantLink()
     @Published private(set) var present: HostedConsent?
-    @Published private(set) var paired = false
-    @Published private(set) var waiting = false
-    @Published private(set) var canRestoreSavedLink = false
-    /// The assistant being connected right now, while `waiting`.
-    @Published private(set) var assistant: AssistantClient?
     var available: Bool { config != nil }
-    /// The one link every assistant adds. Which Mac it reaches is decided by the browser hand-off and the approval.
-    var link: URL? { config?.origin.appendingPathComponent("mcp") }
     private lazy var config = HostedConfig.bundled()
     var onConsent: (() -> Void)?
     private var pending: Pending?
-    private var pairingAttempt: UUID?
+    private var attempt: UUID?
     private var connected: Saved?
     private var storedAccount: String?
-    private var storedLinkIsTemporary = false
     private static let accountPreference = "HostedPairingKeychainAccount"
     private static let skipLegacyPreference = "HostedPairingSkipLegacy"
     private var apply: ((RemoteReminderCommand) -> RemoteReminderReply)?
-    private var task: Task<Void,Never>?
-    private var generation = UUID()
-    private let session = URLSession(configuration:.ephemeral,delegate:PilotNoRedirect(),delegateQueue:nil)
+    private let relay = RelaySocket()
+    private var handshake: Task<Void, Never>?
+    private let session = URLSession.withoutRedirects()
+
+    private func move(_ event: AssistantLink.Event) {
+        var next = link
+        next.handle(event)
+        if next != link { link = next }
+    }
 
     private func keychain(_ account: String) -> [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.amrrady.tockpin.hosted-pilot",kSecAttrAccount as String:account]
@@ -132,232 +131,232 @@ private final class PilotNoRedirect: NSObject, URLSessionTaskDelegate, @unchecke
         return account
     }
 
+    private func deleteStored() -> Bool {
+        defer {
+            storedAccount = nil
+            UserDefaults.standard.removeObject(forKey:Self.accountPreference)
+            UserDefaults.standard.set(true,forKey:Self.skipLegacyPreference)
+        }
+        return storedAccount.map { delete($0) } ?? true
+    }
+
+    private func delete(_ account: String) -> Bool {
+        var query = keychain(account)
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        query[kSecUseAuthenticationContext as String] = context
+        return [errSecSuccess,errSecItemNotFound].contains(SecItemDelete(query as CFDictionary))
+    }
+
     func start(apply: @escaping (RemoteReminderCommand) -> RemoteReminderReply) {
         self.apply = apply
         restore(interactive:false)
     }
 
     func restore(interactive: Bool) {
-        guard let config, !paired, !waiting else { return }
+        guard let config, link.canBegin else { return }
         let prefs = UserDefaults.standard
         guard let account = prefs.string(forKey:Self.accountPreference) ??
             (prefs.bool(forKey:Self.skipLegacyPreference) ? nil : "pairing") else { return }
         do {
-            guard let bytes = try retrieve(account,interactive:interactive) else {
-                canRestoreSavedLink = false
-                return
-            }
+            guard let bytes = try retrieve(account,interactive:interactive) else { return move(.ended) }
             let saved = try JSONDecoder().decode(Saved.self,from:bytes)
             guard saved.origin == config.origin, saved.id.matchesHostedHex, saved.token.matchesHostedHex else { return }
             storedAccount = account
-            canRestoreSavedLink = false
-            connect(saved)
+            connect(saved,fresh:false)
         } catch {
-            canRestoreSavedLink = true
-            status = interactive ? "Couldn’t restore the old link. You can connect again."
-                : "Ready to connect"
+            storedAccount = account
+            move(.failed(.keychainLocked))
         }
     }
 
+    /// Every assistant adds the same address. Which Mac it reaches is decided by the browser hand-off and the approval.
     @discardableResult func copyLink() -> Bool {
-        guard let link else { return false }
+        guard let address = config?.origin.appendingPathComponent("mcp") else { return false }
         NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(link.absoluteString, forType: .string)
+        return NSPasteboard.general.setString(address.absoluteString, forType: .string)
     }
 
     func begin(assistant chosen: AssistantClient = .chatGPT, openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }) async {
-        guard !waiting, !paired, let config else { return }
-        waiting = true
-        assistant = chosen
+        guard let config, link.canBegin else { return }
+        move(.begin(chosen.title))
         let attempt = UUID()
-        pairingAttempt = attempt
-        status = "Preparing secure connection…"
+        self.attempt = attempt
         do {
             // A fresh approval key only protects this one request. Keeping it
             // in memory avoids touching an old Keychain ACL before browser setup.
             let key = HostedApprovalKey()
             let poll = try hostedSecret(), claim = try hostedSecret()
-            guard let result = try await post(config.origin.appendingPathComponent("pair/start"),token:config.pilotInvite,
-                                              data:["key":key.publicHex,"claimHash":hostedHash(claim),"pollHash":hostedHash(poll)]),
-                  let id = (try JSONDecoder().decode([String:String].self,from:result))["id"], id.matchesHostedHex,
-                  var browser = URLComponents(url:config.origin.appendingPathComponent("pair"),resolvingAgainstBaseURL:false) else { throw URLError(.badServerResponse) }
-            guard pairingAttempt == attempt else { return }
+            let reply = try await post(config.origin.appendingPathComponent("pair/start"),token:config.pilotInvite,
+                                       data:["key":key.publicHex,"claimHash":hostedHash(claim),"pollHash":hostedHash(poll)])
+            guard self.attempt == attempt else { return }
+            guard reply.ok, let id = reply.value("id"), id.matchesHostedHex,
+                  var browser = URLComponents(url:config.origin.appendingPathComponent("pair"),resolvingAgainstBaseURL:false) else {
+                return endRequest(.failed(reply.status == 429 ? .serviceBusy : .serviceUnreachable))
+            }
             browser.queryItems = [URLQueryItem(name:"to",value:chosen == .claude ? "claude" : "chatgpt")]
             browser.fragment = id+"."+claim
-            status = "Opening \(chosen.title)…"
             copyLink()
-            guard waiting, let link = browser.url, openBrowser(link) else { throw URLError(.cannotOpenFile) }
-            pending = Pending(id:id,poll:poll,key:key)
-            status = "Paste the link in \(chosen.title)"
-            for _ in 0..<200 where waiting && pending?.id == id {
-                if let data = try? await post(endpoint(config.origin,id,"poll"),token:poll,data:[String:String]()),
-                   let consent = try? JSONDecoder().decode(Poll.self,from:data).consent,
-                   Self.assistants.contains(consent.client),
-                   consent.isValid(audience:config.origin.absoluteString,client:consent.client,localKey:key.publicHex,now:now) {
-                    present = consent
-                    status = "Approve the connection on this Mac."
-                    onConsent?()
-                    return
-                }
-                try await Task.sleep(for:.seconds(3))
-            }
-            if pending?.id == id { cancelWaiting(); status = "Connection expired. Try again." }
+            guard let page = browser.url, openBrowser(page) else { return endRequest(.failed(.browser)) }
+            let request = Pending(id:id,poll:poll,key:key)
+            pending = request
+            move(.browserOpened)
+            await waitForConsent(request,origin:config.origin,attempt:attempt)
         } catch {
-            guard pairingAttempt == attempt else { return }
-            cancelWaiting()
-            status = "Couldn’t open setup. Check your connection and try again."
+            if self.attempt == attempt { endRequest(.failed(.serviceUnreachable)) }
         }
     }
 
-    func cancelWaiting() {
-        pairingAttempt = nil
-        waiting = false
-        assistant = nil
+    private func waitForConsent(_ request: Pending,origin: URL,attempt: UUID) async {
+        let deadline = Date().addingTimeInterval(600)
+        while self.attempt == attempt, Date() < deadline {
+            if let reply = try? await post(endpoint(origin,request.id,"poll"),token:request.poll,data:[String:String]()),
+               reply.ok, let consent = try? JSONDecoder().decode(Poll.self,from:reply.body).consent,
+               Self.assistants.contains(consent.client), self.attempt == attempt,
+               consent.isValid(audience:origin.absoluteString,client:consent.client,localKey:request.key.publicHex,now:now) {
+                present = consent
+                move(.asked(consent.client))
+                onConsent?()
+                // The service forgets an unanswered request, so don't leave its buttons on screen.
+                try? await Task.sleep(for:.milliseconds(max(0,consent.expiresAt-now)))
+                if self.attempt == attempt, present != nil { endRequest(.failed(.expired)) }
+                return
+            }
+            try? await Task.sleep(for:.seconds(3))
+        }
+        if self.attempt == attempt { endRequest(.failed(.expired)) }
+    }
+
+    private func endRequest(_ event: AssistantLink.Event) {
+        attempt = nil
         pending = nil
         present = nil
-        status = "Not connected"
+        move(event)
+    }
+
+    func cancel() async {
+        if present != nil { await decide(false) } else { endRequest(.ended) }
     }
 
     func decide(_ approved: Bool) async {
         guard let request = pending, let consent = present, let config else { return }
         present = nil
+        move(.decided)
         do {
             var payload:[String:AnyCodableValue] = ["approve":.bool(approved)]
             if approved {
                 payload["proof"] = .string(try request.key.approve(consent,audience:config.origin.absoluteString,client:consent.client,now:now).proof)
             }
-            guard let response = try await post(endpoint(config.origin,request.id,"decision"),token:request.poll,data:payload) else {
-                throw URLError(.userAuthenticationRequired)
-            }
+            let reply = try await post(endpoint(config.origin,request.id,"decision"),token:request.poll,data:payload)
+            guard reply.ok else { return endRequest(.failed(reply.status.refusesToken ? .expired : .notFinished)) }
+            guard approved else { return endRequest(.failed(.declined)) }
+            guard let token = reply.value("token"), token.matchesHostedHex else { return endRequest(.failed(.notFinished)) }
+            let saved = Saved(origin:config.origin,id:request.id,token:token,client:consent.client)
+            let replaced = storedAccount
+            storedAccount = try? saveNew(saved)
+            if storedAccount != nil, let replaced { _ = delete(replaced) }
+            attempt = nil
             pending = nil
-            waiting = false
-            assistant = nil
-            if approved {
-                guard let token = (try JSONDecoder().decode([String:String].self,from:response))["token"], token.matchesHostedHex else {
-                    throw URLError(.badServerResponse)
-                }
-                let saved = Saved(origin:config.origin,id:request.id,token:token,client:consent.client)
-                storedAccount = try? saveNew(saved)
-                storedLinkIsTemporary = storedAccount == nil
-                canRestoreSavedLink = false
-                connect(saved)
-            } else { status = "Connection declined." }
-        } catch { cancelWaiting(); status = "Couldn’t save this connection. Start again." }
+            connect(saved,fresh:true)
+        } catch { endRequest(.failed(approved ? .notFinished : .declined)) }
     }
 
     func disconnect() async {
-        guard !waiting, let saved = connected else { return }
-        waiting = true
-        defer { waiting = false }
-        do {
-            guard try await post(endpoint(saved.origin,saved.id,"disconnect"),token:saved.token,data:[String:String]()) != nil else {
-                throw URLError(.badServerResponse)
-            }
-            generation = UUID()
-            task?.cancel()
-            task = nil
-            connected = nil
-            paired = false
-            let result = storedAccount.map { account in
-                var query = keychain(account)
-                let context = LAContext()
-                context.interactionNotAllowed = true
-                query[kSecUseAuthenticationContext as String] = context
-                return SecItemDelete(query as CFDictionary)
-            } ?? errSecSuccess
-            storedAccount = nil
-            storedLinkIsTemporary = false
-            canRestoreSavedLink = false
-            UserDefaults.standard.removeObject(forKey:Self.accountPreference)
-            UserDefaults.standard.set(true,forKey:Self.skipLegacyPreference)
-            status = result == errSecSuccess || result == errSecItemNotFound ? "Not connected" :
-                "Access revoked. The old Keychain entry couldn’t be removed."
-        } catch { status = "Couldn’t confirm disconnection. Try again." }
+        guard let saved = connected, link.isPaired, link.phase != .disconnecting else { return }
+        move(.disconnect)
+        let reply = try? await post(endpoint(saved.origin,saved.id,"disconnect"),token:saved.token,data:[String:String]())
+        guard let reply, reply.ok || reply.status.refusesToken else { return move(.disconnectFailed) }
+        forget()
     }
 
-    private func connectedStatus(_ saved: Saved) -> String {
-        storedLinkIsTemporary ? "Connected for this session only" : "Connected to \(saved.client ?? "your assistant")"
+    /// Without the server: its side stays until the assistant's own connection is removed.
+    func removeHere() { forget(.leftOnServer) }
+
+    func dismiss() {
+        if link.phase == .removed { forget() } else { move(.ended) }
     }
+
+    func retryNow() { relay.retryNow() }
+
+    func checkAgain() {
+        guard let saved = connected, link.phase == .unconfirmed else { return }
+        move(.checkAgain)
+        waitForAssistant(saved)
+    }
+
+    private func forget(_ problem: AssistantLink.Problem? = nil) {
+        handshake?.cancel()
+        relay.stop()
+        connected = nil
+        let deleted = deleteStored()
+        move(.unlinked(problem ?? (deleted ? nil : .keychainLeft)))
+    }
+
     private var now: Int64 { Int64(Date().timeIntervalSince1970*1000) }
     private func endpoint(_ origin: URL,_ id: String,_ action: String) -> URL {
         origin.appendingPathComponent("pair").appendingPathComponent(id).appendingPathComponent(action)
     }
-    private func post<T: Encodable>(_ url: URL,token: String?,data: T) async throws -> Data? {
+    private func post<T: Encodable>(_ url: URL,token: String?,data: T) async throws -> Reply {
         var request = URLRequest(url:url,timeoutInterval:10)
         request.httpMethod = "POST"
         if let token { request.setValue("Bearer "+token,forHTTPHeaderField:"Authorization") }
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.httpBody = try JSONEncoder().encode(data)
         let (bytes,response) = try await session.data(for:request)
-        return (response as? HTTPURLResponse)?.statusCode == 200 && bytes.count <= 4096 ? bytes : nil
+        return Reply(status:(response as? HTTPURLResponse)?.statusCode ?? 0,body:bytes)
     }
-    private func connect(_ saved: Saved) {
+
+    private func connect(_ saved: Saved,fresh: Bool) {
+        guard let apply, let url = URL(string:endpoint(saved.origin,saved.id,"socket").absoluteString
+            .replacingOccurrences(of:"https://",with:"wss://",options:.anchored)) else { return }
         connected = saved
-        paired = true
-        status = "Finish connecting in your browser."
-        generation = UUID()
-        let run = generation
-        task?.cancel()
-        task = Task { [weak self] in
-            var delay = 2
-            while let self, self.generation == run, !Task.isCancelled {
-                if await self.relay(saved,generation:run) { delay = 2 }
-                if self.generation != run || Task.isCancelled { break }
-                self.status = "Reconnecting…"
-                try? await Task.sleep(for:.seconds(delay))
-                delay = min(30,delay*2)
+        move(.linked(saved.client ?? "your assistant",fresh:fresh,saved:storedAccount != nil))
+        var request = URLRequest(url:url,timeoutInterval:10)
+        request.setValue("Bearer "+saved.token,forHTTPHeaderField:"Authorization")
+        relay.start(request, apply: apply) { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .opened:
+                self.move(.opened)
+                if !self.link.confirmed { self.waitForAssistant(saved) }
+            case .answering:
+                self.handshake?.cancel()
+                self.move(.seen)
+            case .waiting(let online):
+                self.handshake?.cancel()
+                self.move(.lost(online: online))
+            case .rejected: self.rejected()
             }
         }
     }
-    private func relay(_ saved: Saved,generation: UUID) async -> Bool {
-        guard let wsURL = URL(string:endpoint(saved.origin,saved.id,"socket").absoluteString.replacingOccurrences(of:"https://",with:"wss://",options:.anchored)) else { return false }
-        var req = URLRequest(url:wsURL,timeoutInterval:10)
-        req.setValue("Bearer "+saved.token,forHTTPHeaderField:"Authorization")
-        let socket = session.webSocketTask(with:req)
-        socket.maximumMessageSize = 24*1024
-        socket.resume()
-        var opened = false
-        defer { socket.cancel(with:.normalClosure,reason:nil) }
-        do {
-            try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (done:CheckedContinuation<Void,Error>) in
-                    socket.sendPing { error in
-                        if let error { done.resume(throwing:error) } else { done.resume() }
-                    }
+
+    /// The service no longer knows this connection. The saved copy stays until the person
+    /// dismisses the message or connects again, in case a filter on this network gave the refusal.
+    private func rejected() {
+        handshake?.cancel()
+        relay.stop()
+        move(.rejected)
+        if link.phase == .problem(.expired) { forget(.expired) }
+        else if link.phase == .removed { connected = nil }
+    }
+
+    private func waitForAssistant(_ saved: Saved) {
+        handshake?.cancel()
+        handshake = Task { [weak self] in
+            for _ in 0..<60 {
+                guard let self else { return }
+                let reply = try? await self.post(self.endpoint(saved.origin,saved.id,"state"),
+                                                 token:saved.token,data:[String:String]())
+                guard !Task.isCancelled else { return }
+                if let reply, reply.status.refusesToken { return self.rejected() }
+                if let reply, reply.ok, let state = try? JSONDecoder().decode(LinkState.self,from:reply.body) {
+                    if state.assistantConnected { return self.move(.seen) }
+                    self.move(.notSeen)
                 }
-                guard self.generation == generation,!Task.isCancelled else { return }
-                opened = true
-                self.status = "Mac online · waiting for \(saved.client ?? "your assistant")"
-                let handshake = Task { [weak self] in
-                    for attempt in 0..<60 {
-                        guard let self, self.generation == generation, !Task.isCancelled else { return }
-                        if let bytes = try? await self.post(self.endpoint(saved.origin,saved.id,"state"),
-                                                           token:saved.token,data:[String:String]()),
-                           let state = try? JSONDecoder().decode(LinkState.self,from:bytes), state.assistantConnected {
-                            guard self.generation == generation, !Task.isCancelled else { return }
-                            self.status = self.connectedStatus(saved)
-                            return
-                        }
-                        if attempt == 59 {
-                            self.status = "\(saved.client ?? "Assistant") connection not confirmed"
-                            return
-                        }
-                        try? await Task.sleep(for:.seconds(2))
-                    }
-                }
-                defer { handshake.cancel() }
-                while self.generation == generation,!Task.isCancelled {
-                    guard case .string(let text) = try await socket.receive(),
-                          self.generation == generation,!Task.isCancelled,
-                          let command = try? JSONDecoder().decode(RemoteReminderCommand.self,from:Data(text.utf8)),
-                          let reply = self.apply?(command) else { continue }
-                    self.status = self.connectedStatus(saved)
-                    let bytes = try JSONEncoder().encode(reply)
-                    try await socket.send(.string(String(decoding:bytes,as:UTF8.self)))
-                }
-            } onCancel: { socket.cancel(with:.goingAway,reason:nil) }
-        } catch {}
-        return opened
+                do { try await Task.sleep(for:.seconds(2)) } catch { return }
+            }
+            self?.move(.gaveUp)
+        }
     }
 }
 

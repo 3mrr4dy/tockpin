@@ -283,5 +283,6 @@ import CoreGraphics
         try runAlertTests()
         try runStoreTests()
         try runWidgetTests()
+        try runConnectTests()
     }
 }

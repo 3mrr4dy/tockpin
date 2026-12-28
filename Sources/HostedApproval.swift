@@ -83,9 +83,9 @@ struct HostedApprovalView: View {
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("Cancel") { onDecision(false) }
+                Button("Decline") { onDecision(false) }
                     .keyboardShortcut(.cancelAction)
-                Button("Connect") { onDecision(true) }
+                Button("Approve") { onDecision(true) }
                     .buttonStyle(.borderedProminent)
             }
         }

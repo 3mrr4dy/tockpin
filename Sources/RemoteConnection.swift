@@ -1,31 +1,39 @@
 import AppKit
+import Combine
 import Security
-import SwiftUI
 
 private struct PairedServer: Codable {
     let origin: URL
     let token: String
 }
 
-private final class NoRelayRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
+enum ServerLink {
+    case notConnected, connecting, connected, reconnecting, offline, removed, pairingFailed, keychainLeft
+
+    var label: String {
+        switch self {
+        case .notConnected: "Not connected"
+        case .connecting: "Connecting…"
+        case .connected: "Connected to server"
+        case .reconnecting: "Can’t reach your server. Trying again…"
+        case .offline: "This Mac is offline. It reconnects by itself."
+        case .removed: "Your server no longer accepts this Mac. Disconnect, then connect again."
+        case .pairingFailed: "Couldn’t connect. Make a new link or check the server address."
+        case .keychainLeft: "Keychain didn’t delete the saved key. Try Disconnect again, or remove this Mac on your server."
+        }
     }
 }
 
 @MainActor final class RemoteConnection: ObservableObject {
     @Published private(set) var origin: URL?
-    @Published private(set) var status = "Not connected"
+    @Published private(set) var status = ServerLink.notConnected
     @Published private(set) var busy = false
     @Published private(set) var pairingError: String?
 
     private static let service = "com.amrrady.tockpin.remote-mcp"
     private static let account = "paired-server"
-    private let session = URLSession(configuration: .ephemeral, delegate: NoRelayRedirects(), delegateQueue: nil)
-    private var work: Task<Void, Never>?
-    private var socket: URLSessionWebSocketTask?
-    private var generation = UUID()
+    private let session = URLSession.withoutRedirects()
+    private let relay = RelaySocket()
     private var apply: ((RemoteReminderCommand) -> RemoteReminderReply)?
 
     static func serverOrigin(_ string: String) -> URL? {
@@ -91,23 +99,16 @@ private final class NoRelayRedirects: NSObject, URLSessionTaskDelegate, @uncheck
         if let server = storedServer() { connect(server) }
     }
 
-    func stop() {
-        generation = UUID()
-        work?.cancel()
-        work = nil
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-    }
+    func stop() { relay.stop() }
+
+    func retryNow() { relay.retryNow() }
 
     func disconnect() {
         stop()
         let result = SecItemDelete(key as CFDictionary)
-        if result == errSecSuccess || result == errSecItemNotFound {
-            origin = nil
-            status = "Not connected"
-        } else {
-            status = "Could not remove the saved connection. Unpair on the server."
-        }
+        guard result == errSecSuccess || result == errSecItemNotFound else { status = .keychainLeft; return }
+        origin = nil
+        status = .notConnected
     }
 
     func pair(_ server: URL, with rawKey: String) async -> Bool {
@@ -177,350 +178,27 @@ private final class NoRelayRedirects: NSObject, URLSessionTaskDelegate, @uncheck
                 try self.store(paired)
                 self.connect(paired)
             } catch {
-                self.status = "Couldn't pair. Prepare a new link or check the server address."
+                self.status = .pairingFailed
             }
         }
     }
 
     private func connect(_ server: PairedServer) {
-        stop()
-        origin = server.origin
-        status = "Connecting…"
-        let id = generation
-        work = Task { [weak self] in
-            var delay = 1
-            while !Task.isCancelled {
-                guard let self, self.generation == id else { return }
-                if await self.runConnection(server, id: id) { delay = 1 }
-                guard self.generation == id, !Task.isCancelled else { return }
-                self.status = "Disconnected. Reconnecting…"
-                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-                delay = min(30, delay * 2)
-            }
-        }
-    }
-
-    private func runConnection(_ server: PairedServer, id: UUID) async -> Bool {
-        guard var url = URLComponents(url: server.origin.appendingPathComponent("device/socket"),
-                                      resolvingAgainstBaseURL: false) else { return false }
+        guard let apply, var url = URLComponents(url: server.origin.appendingPathComponent("device/socket"),
+                                                 resolvingAgainstBaseURL: false) else { return }
         url.scheme = "wss"
-        guard let endpoint = url.url else { return false }
-        var req = URLRequest(url: endpoint, timeoutInterval: 12)
-        req.setValue("Bearer \(server.token)", forHTTPHeaderField: "Authorization")
-        let ws = session.webSocketTask(with: req)
-        ws.maximumMessageSize = 24 * 1024
-        socket = ws
-        ws.resume()
-        defer {
-            ws.cancel(with: .normalClosure, reason: nil)
-            if socket === ws { socket = nil }
-        }
-        var connected = false
-        do {
-            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-                ws.sendPing { error in
-                    if let error { done.resume(throwing: error) } else { done.resume() }
-                }
-            }
-            guard generation == id, !Task.isCancelled else { return false }
-            connected = true
-            status = "Connected"
-            while generation == id && !Task.isCancelled {
-                let frame = try await ws.receive()
-                guard generation == id && !Task.isCancelled else { break }
-                guard case .string(let text) = frame, let bytes = text.data(using: .utf8),
-                      let command = try? JSONDecoder().decode(RemoteReminderCommand.self, from: bytes),
-                      let reply = apply?(command) else { continue }
-                let encoded = try JSONEncoder().encode(reply)
-                try await ws.send(.string(String(decoding: encoded, as: UTF8.self)))
-            }
-        } catch {}
-        return connected
-    }
-}
-
-private final class RemoteSettingsForm: ObservableObject {
-    @Published var entered = ""
-    @Published var setupKey = ""
-    @Published var showSetup = false
-    @Published var showSelfHosted = false
-    @Published var showDeploy = false
-    @Published var copiedKey = false
-    @Published var assistant: AssistantClient?
-    @Published var copiedEndpoint = false
-    @Published var copiedHostedLink = false
-}
-
-struct RemoteSettings: View {
-    @ObservedObject var connection: RemoteConnection
-    @ObservedObject var hosted: HostedMac
-    @StateObject private var form: RemoteSettingsForm
-
-    init(connection: RemoteConnection, hosted: HostedMac, expanded: Bool = false) {
-        self.connection = connection
-        self.hosted = hosted
-        _form = StateObject(wrappedValue: {
-            let form = RemoteSettingsForm()
-            form.showSetup = expanded
-            form.showSelfHosted = expanded
-            return form
-        }())
-    }
-    @Environment(\.openURL) private var openURL
-
-    private var address: URL? { RemoteConnection.setupOrigin(form.entered) }
-    private var key: String? { RemoteConnection.setupKey(form.setupKey) }
-
-    private var formHelp: String? {
-        if address == nil { return "Enter your server’s HTTPS address or MCP URL." }
-        if key == nil { return "Enter the 64-character SETUP_SECRET from this server, not a Cloudflare API token." }
-        return nil
-    }
-
-    private func paste(_ keyPath: ReferenceWritableKeyPath<RemoteSettingsForm, String>) {
-        if let text = NSPasteboard.general.string(forType: .string) {
-            form[keyPath: keyPath] = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-    private var ready: Bool { connection.status == "Connected" }
-
-    var body: some View {
-        ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Connect an assistant").font(.title3.weight(.semibold))
-                Text(hosted.available ? "Start and manage Tockpin reminders from ChatGPT or Claude."
-                     : "Start and manage Tockpin reminders from your assistant.")
-                    .foregroundStyle(.secondary)
-            }
-            if hosted.available {
-                hostedCard
-            } else {
-                assistantList
-            }
-            DisclosureGroup(hosted.available ? "Advanced · use your own server" : "Self-hosted · use your own server",
-                            isExpanded: $form.showSelfHosted) {
-            VStack(alignment: .leading, spacing: 12) {
-                if hosted.available {
-                    Text("Run your own Cloudflare Worker instead of the Tockpin service. Connect this Mac to it first, then set up your assistant with its link.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("This Mac").font(.headline)
-                        Label(ready ? "Connected to server" : connection.status, systemImage: ready ? "checkmark.circle.fill" : "circle")
-                            .font(.subheadline)
-                            .foregroundStyle(ready ? Color.green : Color.secondary)
-                        if ready {
-                            Text(hosted.available ? "Now set up your assistant below." : "Now set up your assistant above.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    if connection.origin == nil && !form.showSetup {
-                        Button("Connect to My Server…") { form.showSetup = true }
-                            .buttonStyle(.bordered)
-                    }
-                    if connection.busy { ProgressView().controlSize(.small) }
-                }
-                if let origin = connection.origin {
-                    Text(origin.host ?? origin.absoluteString).font(.subheadline)
-                        .foregroundStyle(.secondary).textSelection(.enabled)
-                    HStack {
-                        Button(form.copiedEndpoint ? "Copied" : "Copy MCP Link") {
-                            guard let endpoint = connection.assistantEndpoint else { return }
-                            NSPasteboard.general.clearContents()
-                            form.copiedEndpoint = NSPasteboard.general.setString(endpoint.absoluteString, forType: .string)
-                        }
-                        Button("Disconnect") { connection.disconnect() }
-                            .disabled(connection.busy)
-                    }
-                } else if form.showSetup {
-                    Divider()
-                    HStack {
-                        TextField("Server address", text: $form.entered, prompt: Text("https://your-server.workers.dev/mcp"))
-                        Button("Paste") { paste(\.entered) }.accessibilityLabel("Paste server address")
-                    }
-                    HStack {
-                        SecureField("Setup key", text: $form.setupKey, prompt: Text("Server setup secret"))
-                            .onSubmit { pair() }
-                        Button("Paste") { paste(\.setupKey) }.accessibilityLabel("Paste setup key")
-                    }
-                    if let formHelp {
-                        Text(formHelp).font(.callout).foregroundStyle(.secondary)
-                    }
-                    if let error = connection.pairingError {
-                        Text(error).font(.callout).foregroundStyle(.red)
-                    }
-                    Button("Connect This Mac") { pair() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(address == nil || key == nil || connection.busy)
-                    DisclosureGroup("Setting up a new server?", isExpanded: $form.showDeploy) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Create a setup key here. Use it as the SETUP_SECRET when deploying your Worker.")
-                                .font(.callout).foregroundStyle(.secondary)
-                            Button(form.copiedKey ? "Key Copied" : "Generate & Copy Setup Key") { makeSetupKey() }
-                                .disabled(connection.busy)
-                        }
-                        .padding(.top, 6)
-                    }
-                    .font(.callout)
-                }
-                if hosted.available {
-                    assistantList
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 12)
-            }
-            .padding(14)
-            .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 12))
-            Label("Optional. Your timer history stays on this Mac.", systemImage: "lock")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(22)
-        }
-        .sheet(item: $form.assistant) { assistant in
-            AssistantSetupGuide(assistant: assistant, connection: connection) {
-                form.showSelfHosted = true
-                form.showSetup = true
+        guard let endpoint = url.url else { return }
+        origin = server.origin
+        status = .connecting
+        var request = URLRequest(url: endpoint, timeoutInterval: 12)
+        request.setValue("Bearer \(server.token)", forHTTPHeaderField: "Authorization")
+        relay.start(request, apply: apply) { [weak self] event in
+            switch event {
+            case .opened: self?.status = .connected
+            case .answering: break
+            case .waiting(let online): self?.status = online ? .reconnecting : .offline
+            case .rejected: self?.status = .removed
             }
         }
-        .sheet(item: Binding(get: { hosted.present }, set: { value in
-            if value == nil, hosted.present != nil { Task { await hosted.decide(false) } }
-        })) { consent in
-            HostedApprovalView(consent: consent) { decision in Task { await hosted.decide(decision) } }
-                .interactiveDismissDisabled()
-        }
-        .onChange(of: connection.origin) { _, _ in form.copiedEndpoint = false }
-        .onAppear { if !hosted.available { form.showSelfHosted = true } }
-    }
-
-    /// The default path, using the Tockpin service: pick the assistant, paste the copied link there,
-    /// and approve on this Mac. No account, server or key.
-    private var hostedCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if hosted.paired {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
-                        .accessibilityHidden(true)
-                    Text(hosted.status).font(.body.weight(.semibold))
-                    Spacer()
-                    Button("Disconnect") { Task { await hosted.disconnect() } }
-                        .disabled(hosted.waiting)
-                }
-            } else if hosted.waiting, let assistant = hosted.assistant {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(hosted.status).font(.body.weight(.semibold))
-                }
-                Text("The Tockpin link is copied. In \(assistant.title), add a custom connector and paste it. When \(assistant.title) connects, approve the request here.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button(form.copiedHostedLink ? "Copied" : "Copy Link Again") {
-                        form.copiedHostedLink = hosted.copyLink()
-                    }
-                    if let destination = assistant.destination {
-                        Button("Open \(assistant.title)") { openURL(destination) }
-                    }
-                    Spacer()
-                    Button("Cancel") { hosted.cancelWaiting() }
-                }
-            } else {
-                Text("No account or server needed.").font(.callout).foregroundStyle(.secondary)
-                HStack(spacing: 10) {
-                    connectButton(.chatGPT)
-                    connectButton(.claude)
-                    if hosted.canRestoreSavedLink {
-                        Menu {
-                            Button("Restore previous connection…") { hosted.restore(interactive: true) }
-                        } label: { Image(systemName: "ellipsis").accessibilityLabel("More connection options") }
-                        .menuStyle(.borderlessButton).fixedSize()
-                    }
-                }
-                if !["Not connected", "Ready to connect"].contains(hosted.status) {
-                    Label(hosted.status, systemImage: "exclamationmark.circle")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
-        .onChange(of: hosted.waiting) { _, _ in form.copiedHostedLink = false }
-    }
-
-    private func connectButton(_ assistant: AssistantClient) -> some View {
-        Button {
-            Task { await hosted.begin(assistant: assistant) }
-        } label: {
-            HStack(spacing: 7) {
-                if let badge = assistant.badge {
-                    Image(nsImage: badge).resizable().scaledToFit().frame(width: 16, height: 16)
-                } else {
-                    Image(systemName: assistant.symbol)
-                }
-                Text("Connect \(assistant.title)")
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-    }
-
-    private var assistantList: some View {
-        VStack(spacing: 0) {
-            ForEach(AssistantClient.allCases) { assistant in
-                if assistant != .chatGPT { Divider().padding(.leading, 54) }
-                assistantRow(assistant)
-            }
-        }
-        .background(.quaternary.opacity(0.48), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func assistantRow(_ assistant: AssistantClient) -> some View {
-        HStack(spacing: 12) {
-            Group {
-                if let badge = assistant.badge {
-                    Image(nsImage: badge).resizable().scaledToFit().frame(width: 20, height: 20)
-                } else {
-                    Image(systemName: assistant.symbol).font(.system(size: 15, weight: .medium))
-                }
-            }
-            .frame(width: 32, height: 32)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(assistant.title).font(.body.weight(.semibold))
-                Text(assistant.summary)
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(assistant == .other ? "MCP Link…" : "Set Up…") { form.assistant = assistant }
-                .accessibilityLabel("Set up \(assistant.title)")
-        }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-    }
-
-    private func makeSetupKey() {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        let status = bytes.withUnsafeMutableBytes { buffer -> OSStatus in
-            guard let pointer = buffer.baseAddress else { return errSecParam }
-            return SecRandomCopyBytes(kSecRandomDefault, buffer.count, pointer)
-        }
-        guard status == errSecSuccess else { return }
-        let key = bytes.map { String(format: "%02x", Int($0)) }.joined()
-        form.setupKey = key
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(key, forType: .string)
-        form.copiedKey = true
-    }
-
-    private func pair() {
-        guard let address, let key, !connection.busy else { return }
-        Task { if await connection.pair(address, with: key) { form.setupKey = "" } }
     }
 }
