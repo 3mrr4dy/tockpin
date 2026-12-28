@@ -28,7 +28,6 @@ jobs:
           defaults read com.apple.universalaccess || true
       - name: In-app checks
         run: build/Tockpin.app/Contents/MacOS/Tockpin --ui-smoke
-        continue-on-error: true
       - name: Motion checks
         run: build/Tockpin.app/Contents/MacOS/Tockpin --motion-smoke
         continue-on-error: true
@@ -52,7 +51,7 @@ jobs:
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
-          name: Tockpin-macOS-${{ runner.arch }}
+          name: Tockpin-macOS
           path: build/Tockpin.dmg
           retention-days: 14
 

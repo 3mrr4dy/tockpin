@@ -133,8 +133,7 @@ enum ComposerField: Equatable { case title, duration }
     @Published var alternateAlertSound: Bool { didSet { prefs.set(alternateAlertSound, forKey: "alternateAlertSound") } }
     @Published var focusTrack: CuePlayer.FocusTrack { didSet { prefs.set(focusTrack.rawValue, forKey: "focusTrack") } }
     var hasAvailableSounds: Bool {
-        prefs.string(forKey: "localSoundsDirectory") != nil ||
-            CuePlayer.bundledSounds.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("focus-ticking.wav").path) } == true
+        CuePlayer.bundledSounds.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("focus-ticking.wav").path) } == true
     }
     @Published var focusMode: Bool { didSet { prefs.set(focusMode, forKey: "focusMode") } }
     @Published var fullTaskText: Bool { didSet { prefs.set(fullTaskText, forKey: "fullTaskText") } }

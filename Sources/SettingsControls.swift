@@ -68,7 +68,7 @@ struct SettingsSwitch: View {
 
     var body: some View {
         Toggle(title, isOn: $isOn)
-            .toggleStyle(ReferenceSettingsSwitch())
+            .toggleStyle(SettingsSwitchStyle())
             .accessibilityLabel(title)
     }
 }
@@ -110,7 +110,7 @@ struct ChoiceStrip<Value: Hashable>: View {
     }
 }
 
-struct ReferenceSettingsCheckbox: ToggleStyle {
+struct SettingsCheckboxStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             RoundedRectangle(cornerRadius: 4)
@@ -127,7 +127,7 @@ struct ReferenceSettingsCheckbox: ToggleStyle {
     }
 }
 
-struct ReferenceSettingsSwitch: ToggleStyle {
+struct SettingsSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()

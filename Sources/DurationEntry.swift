@@ -1,15 +1,5 @@
 import Foundation
 
-enum DurationInput {
-    /// Accepts any step on the way to "25", "1.5h", "1h 15m", "90s", "14:30" or "2pm".
-    static func allowsPartial(_ text: String) -> Bool {
-        guard text.count <= 9, text.filter({ $0 == "." }).count <= 1 else { return false }
-        let s = text.lowercased()
-        return s.wholeMatch(of: /(?:[0-9]{1,3}(?:\.[0-9]{0,2})? ?[hms] ?)*(?:[0-9]{1,3}(?:\.[0-9]{0,2})? ?)?/) != nil
-            || s.wholeMatch(of: /[0-9]{1,2}(?::[0-9]{0,2})? ?(?:[ap]m?)?/) != nil
-    }
-}
-
 /// Translation is measured in desktop points, independent of the moving window.
 struct DurationScrub: Equatable {
     static let activationDistance = 10.0

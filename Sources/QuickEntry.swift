@@ -60,7 +60,7 @@ struct QuickEntry: View {
                             .accessibilityHint("Switches to the other")
                         HStack(spacing: 3) {
                             TextField("1", text: Binding(get: { s.draftTime }, set: { candidate in
-                                if DurationInput.allowsPartial(candidate) { s.draftTime = candidate }
+                                if Due.allowsPartial(candidate) { s.draftTime = candidate }
                             }))
                             .textFieldStyle(.plain).focused(focus, equals: .time)
                             .onAppear { if s.composerField == .duration { focus.wrappedValue = .time } }

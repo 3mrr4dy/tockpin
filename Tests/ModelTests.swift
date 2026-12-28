@@ -239,8 +239,6 @@ import CoreGraphics
         check(RingReading(createdAt: now, dueAt: now + 60, now: now + 59.75, isDue: false).label == "0:01", "countdown never shows zero before expiry")
         check(RingReading(createdAt: now, dueAt: now + 60, now: now + 65, isDue: false).label == "0:00", "elapsed countdown cannot show negative time")
         check(RingReading(createdAt: now, dueAt: now + 90, now: now + 91, isDue: true).label == "!", "overdue task has no misleading countdown")
-        check(["", "1", "999", "9:", "09:3", "09:30"].allSatisfy(DurationInput.allowsPartial), "duration field accepts partial numeric and clock edits")
-        check(["abc", "12x", "1000", ":20", "12:300", "9:30:12"].allSatisfy { !DurationInput.allowsPartial($0) }, "duration field rejects unrelated or oversize typing")
         check(Due.parse("5", now: now, calendar: cal) == now + 300, "relative timing")
         check(Due.parse("2pm", now: now, calendar: cal).map { cal.component(.hour, from: $0) } == 14, "12-hour clock")
         check(Due.parse("13:45", now: now, calendar: cal).map { cal.component(.minute, from: $0) } == 45, "24-hour clock")

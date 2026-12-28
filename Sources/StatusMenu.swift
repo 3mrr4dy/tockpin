@@ -11,6 +11,10 @@ extension Desktop {
             item.toolTip = error
             menu.addItem(.separator())
         }
+        if let release = updates.available {
+            menu.addItem(withTitle: "Tockpin \(release.version) is available…", action: #selector(menuUpdate), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+        }
         addMissedReminders(to: menu)
         addTimers(to: menu)
         menu.addItem(withTitle: "Open Widget", action: #selector(menuEntry), keyEquivalent: "").target = self
@@ -82,5 +86,6 @@ extension Desktop {
     @objc private func menuToggle() { setWidgetPinned(!s.pinWidget) }
     @objc private func menuEntry() { showComposer() }
     @objc private func menuHistory() { history() }
+    @objc private func menuUpdate() { updates.openReleasePage() }
     @objc private func menuSettings() { settings() }
 }

@@ -95,7 +95,7 @@ struct Preferences: View {
         .tint(Color.tockpinBlue)
         .sheet(isPresented: $ui.choosingPosition) { PositionChooser(app: app) }
         .alert("Privacy", isPresented: $ui.showPrivacy) { Button("OK") {} } message: {
-            Text("Your timers and history are stored on this Mac. Apple Reminders gets your timers only if you turn on sync. If you connect an assistant, it can see running timers and start or cancel reminders, and those requests pass through the Tockpin service or your own server.")
+            Text("Your timers and history are stored on this Mac. Apple Reminders gets your timers only if you turn on sync. If you connect an assistant, it can see running timers and start or cancel reminders, and those requests pass through the Tockpin service or your own server. Once a day Tockpin asks GitHub whether a newer version is out; you can turn that off in About.")
         }
         .onChange(of: s.settingsTab) { _, tab in
             if tab != 5, s.recordingShortcut != nil { app.stopShortcutRecording() }

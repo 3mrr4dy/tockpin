@@ -153,7 +153,7 @@ extension Desktop {
                 return
             }
             if fromStatusItem {
-                // The pinned host stays visible; the reference collapses the editor in one spring.
+                // The pinned host stays visible; the editor collapses in one spring.
                 withAnimation(statusComposerCloseMotion, completionCriteria: .removed) {
                     setComposer(false, keepTransitionSpace: true, revealControls: false)
                 } completion: {
@@ -206,7 +206,7 @@ extension Desktop {
             guard desktop.s.showWidget && desktop.s.composerOpen else { return }
             withAnimation(contentAnimation) {
                 desktop.s.composerControlsVisible = true
-                // The original uses the same elementsAppeared transition for this control.
+                // The control arrives together with the content.
                 if fromStatusItem { desktop.s.statusControlVisible = true }
             }
         }

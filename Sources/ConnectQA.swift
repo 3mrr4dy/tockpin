@@ -26,7 +26,7 @@ extension Desktop {
             s.settingsTab = 2
             settings()
         case "settings-error":
-            s.error = "Allow notifications in System Settings to use regular alerts."
+            s.error = "Allow notifications in System Settings to get alerts as banners."
             s.settingsTab = 0
             settings()
         case "assistant-asking":

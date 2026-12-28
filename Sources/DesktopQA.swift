@@ -394,9 +394,9 @@ extension Desktop {
             s.glassStyle = previousStyle
             RunLoop.current.run(until: Date().addingTimeInterval(0.12))
         }
-        check(s.composerWidth == 140 && expanded - collapsed == 150, "reference dimensions for the one-minute composer")
+        check(s.composerWidth == 140 && expanded - collapsed == 150, "the one-minute composer keeps its width")
         s.scrub = DurationScrub(startX: 0, startY: 0, startMinutes: 1); s.draftMinutes = 70; refresh()
-        check(abs(s.composerWidth - 252.65) < 0.01, "reference width at seventy minutes")
+        check(abs(s.composerWidth - 252.65) < 0.01, "the composer stretches to its seventy-minute width")
         s.draftTime = "70"; render("drag-70min")
         s.scrub = nil
         func trackingView(in view: NSView) -> ScrubHandle.TrackingView? {

@@ -53,6 +53,8 @@ extension Preferences {
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 .padding(.vertical, 23)
             SettingsRule()
+            UpdateRow(updates: app.updates).toggleStyle(SettingsSwitchStyle())
+            SettingsRule()
             HStack {
                 Link("GitHub", destination: Self.project)
                 Link("Report a Problem", destination: Self.project.appendingPathComponent("issues")).padding(.leading, 6)

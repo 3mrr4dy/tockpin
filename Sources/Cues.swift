@@ -38,9 +38,6 @@ import AVFoundation
     private let nativeDrag = DragAudioSession()
     private var tickVoices: [Int: [NSSound]] = [:]
 
-    /// Tockpin plays only the sounds it ships with, so the directory is ignored.
-    func configure(directory: URL?) { load(Self.bundledSounds) }
-
     func load(_ folder: URL?) {
         self.folder = folder
         releaseVoice?.stop()

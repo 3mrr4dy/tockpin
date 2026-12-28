@@ -93,7 +93,7 @@ import SwiftUI
 
     func fitSettingsPage(_ tab: Int) {
         guard let window = settings, window.isVisible else { return }
-        let heights: [CGFloat] = [256, 550, 630, 472, 540, 574, 396]
+        let heights: [CGFloat] = [256, 550, 630, 520, 540, 574, 540]
         let target = heights.indices.contains(tab) ? heights[tab] : heights[0]
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame
         let frame = window.frame

@@ -13,7 +13,7 @@ extension Preferences {
             SettingsRow("Widget", height: 34, bold: true) {
                 Text("Hide in full screen")
                 Toggle("Hide in full screen", isOn: Binding(get: { s.hideWidgetInFullscreen }, set: app.setFullscreenWidgetHidden))
-                    .toggleStyle(ReferenceSettingsCheckbox()).accessibilityLabel("Hide in full screen")
+                    .toggleStyle(SettingsCheckboxStyle()).accessibilityLabel("Hide in full screen")
             }
             SettingsRow("Always on Desktop", height: 46) {
                 SettingsSwitch("Always on Desktop", Binding(get: { s.pinWidget }, set: app.setWidgetPinned))

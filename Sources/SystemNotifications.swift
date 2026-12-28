@@ -24,7 +24,7 @@ final class SystemNotifications: NSObject, NotificationService, UNUserNotificati
         case permission, alertsDisabled
         var errorDescription: String? {
             switch self {
-            case .permission: "Allow notifications in System Settings to use regular alerts."
+            case .permission: "Allow notifications in System Settings to get alerts as banners."
             case .alertsDisabled: "Banners are off for Tockpin. Enable them in System Settings → Notifications."
             }
         }

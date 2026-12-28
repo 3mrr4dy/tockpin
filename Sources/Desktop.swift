@@ -13,6 +13,7 @@ final class KeyPanel: NSPanel {
 
     let remoteConnection = RemoteConnection()
     let hostedMac = HostedMac()
+    let updates = UpdateCheck()
     private var postponedRemoteURLs: [URL] = []
 
     private let hostedSetupProbe = CommandLine.arguments.contains("--hosted-setup-smoke")
@@ -92,8 +93,7 @@ final class KeyPanel: NSPanel {
         }
         observeSystem()
         if !testing {
-            let local = s.prefs.string(forKey: "localSoundsDirectory").map { URL(fileURLWithPath: $0, isDirectory: true) }
-            cues.configure(directory: local)
+            cues.load(CuePlayer.bundledSounds)
             observeWidget()
             shortcuts.register()
             let service = SystemNotifications()
@@ -101,6 +101,7 @@ final class KeyPanel: NSPanel {
             service.register()
             regularAlerts = RegularAlerts(state: s, service: service)
             startConnections()
+            updates.startDaily()
         }
         s.tick()
         if testing { startProbe() }
