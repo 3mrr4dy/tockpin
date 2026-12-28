@@ -30,33 +30,26 @@ codesign -fs - --entitlements $W/box.plist $W/Boxed.app; $W/Boxed.app/Contents/M
 
 open $W/EvProbe.app; sleep 4
 echo one > $W/one.txt; echo two > $W/two.txt
-mark "TextEdit: launch with a document"; open -a TextEdit $W/one.txt; sleep 5
-mark "TextEdit: second document while running"; open -a TextEdit $W/two.txt; sleep 4
-mark "Calculator: launch"; open -a Calculator; sleep 5
-mark "TextEdit: open again while running (switch)"; open -a TextEdit; sleep 3
-mark "Calculator: quit"; pkill -x Calculator; sleep 3
-mark "Calculator: relaunch"; open -a Calculator; sleep 4
-mark "Safari: launch"; open -a Safari; sleep 7
-mark "Normal: launch in background (open -g)"; open -g $W/Normal.app; sleep 3
-mark "Normal: second instance (open -n)"; open -n $W/Normal.app; sleep 3
-mark "Normal: run its executable directly"; pkill -x Normal; sleep 1; $W/Normal.app/Contents/MacOS/Normal & sleep 3
-mark "MenuBar: launch LSUIElement app"; open $W/MenuBar.app; sleep 3
-mark "Background: launch LSBackgroundOnly app"; open $W/Background.app; sleep 3
-mark "Late: LSUIElement app that becomes a normal app after 2 s"; open $W/Late.app; sleep 5
-mark "NoId: app without a bundle identifier"; open $W/NoId.app; sleep 3
-mark "bare executable, no bundle"; $W/target & sleep 3
-mark "display sleep"; pmset displaysleepnow; sleep 8
-mark "display wake"; caffeinate -u -t 2; sleep 5
-mark "screen saver start"; open -a ScreenSaverEngine; sleep 6
-mark "screen saver stop"; pkill -x ScreenSaverEngine; sleep 4
-mark "lock"; $W/EvProbe.app/Contents/MacOS/EvProbe --lock >> $LOG 2>&1; sleep 8
-mark "launch an app while locked"; open -a Chess; sleep 5
-mark "display sleep while locked"; pmset displaysleepnow; sleep 8
-mark "display wake while locked"; caffeinate -u -t 2; sleep 5
+mark "TextEdit: launch with a document"; open -a TextEdit $W/one.txt; sleep 6
+mark "TextEdit: second document while running, in front"; open -a TextEdit $W/two.txt; sleep 4
+mark "Normal: launch"; open $W/Normal.app; sleep 4
+mark "TextEdit: first document again while behind"; open -a TextEdit $W/one.txt; sleep 4
+mark "TextEdit: quit"; pkill -x TextEdit; sleep 3
+mark "TextEdit: relaunch"; open -a TextEdit; sleep 5
+mark "MenuBar: launch LSUIElement app"; open $W/MenuBar.app; sleep 4
+mark "MenuBar: open again while running"; open $W/MenuBar.app; sleep 4
+mark "Late: LSUIElement app that becomes a normal app after 2 s"; open $W/Late.app; sleep 7
+mark "lock, no screen saver"; $W/EvProbe.app/Contents/MacOS/EvProbe --lock >> $LOG 2>&1; sleep 8
+mark "display sleep while locked"; pmset displaysleepnow; sleep 6
+mark "display wake while locked"; caffeinate -u -t 2; sleep 4
+mark "second probe started while locked, apps already running"; open -n $W/EvProbe.app; sleep 4
 mark "end"
 echo "== event log"; cat $LOG
-echo "== privacy checks naming the probe"
-log show --last 4m --style compact --predicate 'process == "tccd" AND eventMessage CONTAINS "evprobe"' 2>/dev/null | cut -c1-260 | head -20
+echo "== privacy requests by the probe (service only), prompts, denials"
+log show --last 3m --style compact --predicate 'process == "tccd"' 2>/dev/null > $W/tcc.txt
+ids=$(grep -o 'msgID=[0-9.]*, subject=test.evprobe' $W/tcc.txt | grep -o '[0-9][0-9.]*' | sort -u)
+for id in $ids; do grep -F "msgID=$id," $W/tcc.txt | grep -E "AUTHREQ_CTX|AUTHREQ_RESULT|AUTHREQ_PROMPTING" | grep -oE "AUTHREQ_[A-Z]+|service=[A-Za-z\"]+|authValue=[0-9]+|preflight=[a-z]+" | tr '\n' ' '; echo; done | sort | uniq -c
+echo "prompts for anyone: $(grep -c AUTHREQ_PROMPTING $W/tcc.txt)"
 echo "== windows of prompt agents"; ps -axo comm | grep -iE "UserNotificationCenter|SecurityAgent|universalAccessAuth" | sort | uniq -c
-echo "== power"; pmset -g cap; pmset -g; pmset -g assertions | head -30; pmset -g log | grep -E " (Sleep|Wake|DarkWake|Notification) " | tail -12
+echo "== power"; pmset -g cap; pmset -g; pmset -g log | grep -E " (Sleep|Wake|DarkWake|Notification) " | tail -12
 pkill -x EvProbe; pkill -x Normal; pkill -f $W/ ; true

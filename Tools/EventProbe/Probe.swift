@@ -26,8 +26,8 @@ if CommandLine.arguments.contains("--lock") {
 }
 
 let path = "/tmp/event-probe.log"
-FileManager.default.createFile(atPath: path, contents: nil)
-let file = FileHandle(forWritingAtPath: path)!
+// Appending, because run.sh writes its marks to the same file.
+let file = FileHandle(fileDescriptor: open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644))
 let clock = DateFormatter(); clock.dateFormat = "HH:mm:ss.SSS"
 func log(_ s: String) { file.write("\(clock.string(from: Date())) \(s)\n".data(using: .utf8)!) }
 func describe(_ a: NSRunningApplication) -> String {
@@ -37,9 +37,13 @@ func describe(_ a: NSRunningApplication) -> String {
 final class Probe: NSObject, NSApplicationDelegate {
     var watch: NSKeyValueObservation?
     var item: NSStatusItem?
+    var policies: [NSKeyValueObservation] = []
+    func track(_ a: NSRunningApplication) -> NSKeyValueObservation {
+        a.observe(\.activationPolicy) { a, _ in log("KVO activationPolicy \(describe(a))") }
+    }
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: 20)
-        log("START \(ProcessInfo.processInfo.operatingSystemVersionString) uuid=\(sysctlString("kern.bootsessionuuid")) \(session())")
+        log("START frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil") active=\(NSApp.isActive) \(ProcessInfo.processInfo.operatingSystemVersionString) uuid=\(sysctlString("kern.bootsessionuuid")) \(session())")
         let ws = NSWorkspace.shared
         for name in [NSWorkspace.willLaunchApplicationNotification, NSWorkspace.didLaunchApplicationNotification,
                      NSWorkspace.didActivateApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -58,8 +62,9 @@ final class Probe: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) { _ in log("distributed \(name) \(session())") }
         }
         watch = ws.observe(\.runningApplications, options: [.old, .new]) { _, c in
-            for a in c.newValue ?? [] where c.kind == .insertion { log("KVO runningApplications + \(describe(a))") }
+            for a in c.newValue ?? [] where c.kind == .insertion { log("KVO runningApplications + \(describe(a))"); self.policies.append(self.track(a)) }
         }
+        policies = ws.runningApplications.map(track)
         // The lock key can change with no notification.
         var last = session()
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
