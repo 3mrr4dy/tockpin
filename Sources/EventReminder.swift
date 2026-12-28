@@ -23,8 +23,11 @@ struct EventReminder: Codable, Identifiable, Equatable {
     var frequency = Frequency.everyTime
     var isOn = true
     var lastStarted: Date?
-    /// The timer it started last, so one that still runs isn't started twice.
+    /// The timer it started last, so one that still runs isn't started twice. Nil after a start that was
+    /// stopped before its alert, which doesn't use up the day.
     var lastTimer: UUID?
+    /// When the alert of `lastTimer` was first in front of somebody.
+    var lastShown: Date?
 
     /// The longest delay, 23 h 59 min.
     static let maxDelay = 23 * 60 + 59
@@ -62,7 +65,7 @@ struct EventReminder: Codable, Identifiable, Equatable {
     /// Compares days instead of counting hours, so a `lastStarted` left in the future by a clock that was
     /// moved back doesn't hold the reminder until that day comes.
     func mayStart(at now: Date, calendar: Calendar = .current) -> Bool {
-        guard frequency == .oncePerDay, let lastStarted else { return true }
+        guard frequency == .oncePerDay, let lastStarted, lastTimer != nil else { return true }
         return !calendar.isDate(lastStarted, inSameDayAs: now)
     }
 }

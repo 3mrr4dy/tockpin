@@ -19,14 +19,16 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
     }
     /// Stands in for the timers.
     @MainActor final class Timers {
-        var started: [(title: String, due: Date)] = [], active = Set<UUID>(), refuses = false
+        var started: [(title: String, due: Date)] = [], active: [UUID: Entry] = [:], refuses = false
         func attach(_ reminders: EventReminders) {
-            reminders.isActive = { self.active.contains($0) }
+            reminders.timer = { self.active[$0] }
+            reminders.cancel = { self.active[$0] = nil }
             reminders.start = { row, due in
                 guard !self.refuses else { return nil }
-                let id = UUID()
-                self.active.insert(id); self.started.append((row.title, due))
-                return id
+                let entry = Entry(title: row.title, kind: row.kind, dueAt: due)
+                if let last = row.lastTimer { self.active[last] = nil }
+                self.active[entry.id] = entry; self.started.append((row.title, due))
+                return entry.id
             }
         }
     }
@@ -63,14 +65,14 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         let (store, timers) = reminders([EventReminder(title: "each", trigger: .wakes),
                                          EventReminder(title: "daily", trigger: .wakes, frequency: .oncePerDay)])
         store.handle(.woke, at: morning)
-        store.handle(.woke, at: morning + 60)
+        store.handle(.woke, at: morning + 30)
         check(timers.started.map(\.title) == ["each", "daily"], "nothing starts again while its timer is active")
-        timers.active = []
+        timers.active = [:]
         store.handle(.woke, at: morning + 120)
         check(timers.started.map(\.title) == ["each", "daily", "each"], "once a day waits while every time starts again")
         store.handle(.woke, at: nextMorning)
-        check(timers.started.map(\.title) == ["each", "daily", "each", "daily"],
-              "a new day starts the daily one, and an unanswered alert still isn't doubled")
+        check(timers.started.map(\.title) == ["each", "daily", "each", "each", "daily"] && timers.active.count == 2,
+              "a new day starts the daily one, and an unanswered alert from the day before makes way")
     }
     do {
         var cairo = Calendar(identifier: .gregorian)
@@ -79,7 +81,7 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         let day = cairo.date(from: DateComponents(year: 2027, month: 10, day: 28))!
         var row = EventReminder(title: "daily", trigger: .wakes, frequency: .oncePerDay)
         check(row.mayStart(at: day, calendar: cairo), "a daily reminder that never ran may start")
-        row.lastStarted = day + 23.5 * 3600
+        row.lastStarted = day + 23.5 * 3600; row.lastTimer = UUID()
         check(!row.mayStart(at: day + 24.5 * 3600, calendar: cairo) && row.mayStart(at: day + 25 * 3600, calendar: cairo),
               "a 25-hour day counts once, and midnight starts a new one")
         row.lastStarted = day + 400 * 86_400
@@ -109,7 +111,7 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         check(store.rows[0].title == "Pay rent" && store.rows[0].delay == EventReminder.maxDelay, "a saved row is cleaned up")
         store.handle(opened, at: morning + 60)
         check(timers.started.count == 1, "editing doesn't forget the timer that still runs")
-        timers.active = []
+        timers.active = [:]
         for isOn in [false, true] { edited.isOn = isOn; store.save(edited) }
         store.handle(opened, at: morning + 120)
         check(timers.started.count == 1, "neither editing nor off and on repeats a daily reminder that day")
@@ -172,7 +174,7 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         store.delete(before[0].id)
         check(store.rows == before, "a delete the disk refused keeps the reminder")
         store.error = nil
-        store.handle(.woke, at: morning); store.handle(.woke, at: morning + 60)
+        store.handle(.woke, at: morning); store.handle(.woke, at: morning + 30)
         check(timers.started.count == 1 && store.error != nil, "a start that can't be recorded still isn't repeated")
         try setWritable(url, true)
         store.handle(.unlocked, at: morning + 120)
