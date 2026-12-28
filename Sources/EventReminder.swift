@@ -26,11 +26,54 @@ struct EventReminder: Codable, Identifiable, Equatable {
     /// The timer it started last, so one that still runs isn't started twice.
     var lastTimer: UUID?
 
-    func matches(_ event: MacEvent) -> Bool {
-        switch (trigger, event) {
-        case (.opensApp(let id, _), .openedApp(let opened)): id == opened
-        case (.startsUp, .startedUp), (.wakes, .woke), (.unlocks, .unlocked): true
-        default: false
+    /// The longest delay, 23 h 59 min.
+    static let maxDelay = 23 * 60 + 59
+    static func clampedDelay(_ minutes: Int) -> Int { min(maxDelay, max(0, minutes)) }
+    /// Apps are opened many times a day; the other events are rarer.
+    static func defaultFrequency(for trigger: Trigger) -> Frequency {
+        if case .opensApp = trigger { return .oncePerDay }
+        return .everyTime
+    }
+
+    var triggerText: String {
+        switch trigger {
+        case .opensApp(_, let name): "When I open \(name)"
+        case .startsUp: "When I turn on this Mac"
+        case .wakes: "When this Mac wakes up"
+        case .unlocks: "When I unlock this Mac"
+        }
+    }
+    var timingText: String {
+        let minutes = Self.clampedDelay(delay), h = minutes / 60, m = minutes % 60
+        if minutes == 0 { return "Right away" }
+        return "After " + [h > 0 ? "\(h) h" : nil, m > 0 ? "\(m) min" : nil].compactMap { $0 }.joined(separator: " ")
+    }
+    var frequencyText: String { frequency == .everyTime ? "Every time" : "Once a day" }
+
+    /// With a title and delay a timer can be started from.
+    var cleaned: EventReminder {
+        var row = self
+        row.title = EntryText.oneLine(title).trimmingCharacters(in: .whitespacesAndNewlines)
+        row.delay = Self.clampedDelay(delay)
+        return row
+    }
+
+    func matches(_ event: MacEvent) -> Bool { trigger.event == event }
+    /// Compares days instead of counting hours, so a `lastStarted` left in the future by a clock that was
+    /// moved back doesn't hold the reminder until that day comes.
+    func mayStart(at now: Date, calendar: Calendar = .current) -> Bool {
+        guard frequency == .oncePerDay, let lastStarted else { return true }
+        return !calendar.isDate(lastStarted, inSameDayAs: now)
+    }
+}
+
+extension EventReminder.Trigger {
+    var event: MacEvent {
+        switch self {
+        case .opensApp(let id, _): .openedApp(id: id)
+        case .startsUp: .startedUp
+        case .wakes: .woke
+        case .unlocks: .unlocked
         }
     }
 }
