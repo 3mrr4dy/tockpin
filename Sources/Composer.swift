@@ -396,7 +396,9 @@ extension Desktop {
     }
     func highlightDurationEditor(isStillFocused: @escaping () -> Bool) {
         // FocusState commits at the end of the current layout transaction.
+        stressNote("highlight asked")
         DispatchQueue.main.async { [weak self] in
+            stressNote("highlight runs, still \(isStillFocused()), editor \((self?.widget.firstResponder as? NSTextView)?.string ?? "nil")")
             guard let self, isStillFocused(), self.s.composerEditing,
                   let editor = self.widget.firstResponder as? NSTextView,
                   editor.isFieldEditor, editor.string == self.s.draftTime else { return }
