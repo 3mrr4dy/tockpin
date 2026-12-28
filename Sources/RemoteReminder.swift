@@ -63,7 +63,7 @@ extension Timeline {
             return (.init(id: id, status: "online"), false)
         case "cancel_reminder":
             guard let target = command.reminderId,
-                  rows.contains(where: { $0.id == target && $0.kind == .reminder && $0.endedAt == nil })
+                  running.contains(where: { $0.id == target && $0.kind == .reminder })
             else { return rejected }
             finish(target, cancelled: true, now: now)
             return (.init(id: id, status: "cancelled", reminderId: target.uuidString.lowercased()), true)
@@ -79,12 +79,12 @@ extension Timeline {
                   (1...999).contains(minutes) else { return rejected }
             let requestedDueMs = command.issuedAtMs + Int64(minutes) * 60_000
             let due = Date(timeIntervalSince1970: Double(requestedDueMs) / 1000)
-            if let previous = rows.first(where: { $0.id == command.id }) {
+            if let previous = entry(command.id) {
                 guard previous.kind == .reminder, previous.title == title,
                       RemoteReminderCommand.milliseconds(previous.dueAt) == requestedDueMs else { return rejected }
                 return (.init(id: id, status: "saved", dueAtMs: requestedDueMs), false)
             }
-            rows.append(Entry(id: command.id, title: title, kind: .reminder, createdAt: now, dueAt: due))
+            add(Entry(id: command.id, title: title, kind: .reminder, createdAt: now, dueAt: due))
             return (.init(id: id, status: "saved", dueAtMs: requestedDueMs), true)
         default:
             return rejected
