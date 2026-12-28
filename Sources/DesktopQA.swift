@@ -445,7 +445,7 @@ extension Desktop {
         check(widget.collectionBehavior.contains(.fullScreenAuxiliary), "fullscreen hide can be disabled")
         let pinItem = statusMenu().items.first { $0.title == "Always on Desktop" }
         check(pinItem?.state == (s.pinWidget ? .on : .off) &&
-              statusMenu().items.filter { !$0.isSeparatorItem }.map(\.title) == ["Open Widget", "History", "Settings…", "Cancel Last Reminder", "Always on Desktop", "Quit Tockpin"],
+              statusMenu().items.filter { !$0.isSeparatorItem }.map(\.title) == ["Open Widget", "History", "Settings…", "Automatic Reminders…", "Cancel Last Reminder", "Always on Desktop", "Quit Tockpin"],
               "status menu exposes settings, history, saved pin and quit")
         s.pinWidget = true
         _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)

@@ -146,7 +146,7 @@ struct Preferences: View {
         case 4 where Features.assistants: AssistantSettings(connection: app.remoteConnection, hosted: app.hostedMac)
         case 5: shortcuts
         case 6: about
-        case 7: EventSettings(reminders: app.eventReminders, s: s, app: app, launchAtLogin: s.launchAtLogin, loginError: s.error)
+        case 7: EventSettings(reminders: app.eventReminders, s: s, app: app, launchAtLogin: s.launchAtLogin)
         default: general
         }
     }

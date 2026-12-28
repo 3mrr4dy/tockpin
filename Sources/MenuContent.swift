@@ -24,10 +24,10 @@ enum MenuContent {
         Array((active.filter { !$0.alerted } + active.filter(\.alerted)).prefix(limit))
     }
     static func timer(_ row: Entry, now: Date) -> String {
-        "\(shortened(row.title)), " + (row.alerted ? "due" : "\(StatusCountdown.label(now: now, dueAt: row.dueAt)) left")
+        "\(EntryText.isolated(shortened(row.title))), " + (row.alerted ? "due" : "\(StatusCountdown.label(now: now, dueAt: row.dueAt)) left")
     }
     static func missed(_ row: Entry) -> String {
-        "\(shortened(row.title)), \(row.dueAt.formatted(date: .omitted, time: .shortened))"
+        "\(EntryText.isolated(shortened(row.title))), \(row.dueAt.formatted(date: .omitted, time: .shortened))"
     }
     /// When a missed reminder was due, with the day once that isn't today.
     static func missedTime(_ row: Entry, now: Date, calendar: Calendar = .current) -> String {

@@ -72,4 +72,9 @@ enum EntryText {
         }
         return false
     }
+    /// For a title or a name inside an English sentence: Arabic or Hebrew in it would move the words and times around it.
+    static func isolated(_ text: String) -> String {
+        let turns = text.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) || (0xFB1D...0xFDFF).contains($0.value) || (0xFE70...0xFEFF).contains($0.value) }
+        return turns ? "\u{2068}\(text)\u{2069}" : text
+    }
 }

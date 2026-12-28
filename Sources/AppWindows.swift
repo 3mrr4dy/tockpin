@@ -100,9 +100,8 @@ import SwiftUI
     func fitSettingsPage(_ tab: Int, onlyGrowing: Bool = false) {
         guard let window = settings, window.isVisible else { return }
         // The list of automatic reminders is as tall as it needs to be, up to the tallest pages.
-        let rows = app.eventReminders.rows
-        let notes = s.launchAtLogin ? 0 : rows.filter { $0.trigger == .startsUp && $0.isOn }.count
-        let events = min(570, max(290, CGFloat(224 + 61 * rows.count + 30 * notes)))
+        let rows = app.eventReminders.rows.count
+        let events = min(630, max(256, EventsUI.shared.pageHeight ?? CGFloat(rows == 0 ? 330 : 217 + 61 * rows)))
         let heights: [CGFloat] = [256, 550, 630, 520, 540, 574, 540, events]
         let target = heights.indices.contains(tab) ? heights[tab] : heights[0]
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame

@@ -1,237 +1,217 @@
 import AppKit
+import Combine
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// What the add and edit sheet holds until it's saved.
-@MainActor final class EventDraft: ObservableObject, Identifiable {
-    enum When: String, CaseIterable {
-        case app = "I open an app", startsUp = "I turn on this Mac", wakes = "This Mac wakes up", unlocks = "I unlock this Mac"
-    }
-    struct App: Equatable { let id: String, name: String }
-
-    let original: EventReminder?
-    @Published var title = ""
-    /// Changing the side of a field that is being edited ends the editing, so this waits for the focus to leave.
-    @Published private(set) var titleOnRight = false
-    @Published var when = When.app { didSet { if !pickedFrequency { frequency = Self.usualFrequency(when) } } }
-    @Published var app: App?
-    @Published var appNote: String?
-    @Published var waits = false
-    @Published var time = "30"
-    @Published private(set) var frequency = EventDraft.usualFrequency(.app)
-    @Published private(set) var running: [NSRunningApplication] = []
-    /// The switch stays in the sheet once it's on.
-    @Published var offeredLogin = false
-    @Published var couldNotSave = false
-    /// Until then the choice follows the event.
-    private var pickedFrequency = false
-
-    init(_ row: EventReminder? = nil) {
-        original = row
-        findRunningApps()
-        guard let row else { return }
-        title = row.title
-        switch row.trigger {
-        case .opensApp(let id, let name): when = .app; app = App(id: id, name: name)
-        case .startsUp: when = .startsUp
-        case .wakes: when = .wakes
-        case .unlocks: when = .unlocks
-        }
-        waits = row.delay > 0
-        if waits { time = row.delay < 1000 ? String(row.delay) : "\(row.delay / 60)h \(row.delay % 60)m" }
-        pick(row.frequency)
-    }
-
-    func settleTitleSide() { titleOnRight = EntryText.readsRightToLeft(title) }
-    func pick(_ value: EventReminder.Frequency) { frequency = value; pickedFrequency = true }
-    private static func usualFrequency(_ when: When) -> EventReminder.Frequency {
-        switch when {
-        case .app: EventReminder.defaultFrequency(for: .opensApp(id: "", name: ""))
-        case .startsUp: EventReminder.defaultFrequency(for: .startsUp)
-        case .wakes: EventReminder.defaultFrequency(for: .wakes)
-        case .unlocks: EventReminder.defaultFrequency(for: .unlocks)
-        }
-    }
-
-    private var trigger: EventReminder.Trigger? {
-        switch when {
-        case .app: app.map { .opensApp(id: $0.id, name: $0.name) }
-        case .startsUp: .startsUp
-        case .wakes: .wakes
-        case .unlocks: .unlocks
-        }
-    }
-
-    /// Whole minutes, from anything the widget's entry reads as a length of time.
-    var delay: Int? {
-        guard waits else { return 0 }
-        guard !time.contains(where: { ":ap".contains($0) }) else { return nil }
-        let now = Date(timeIntervalSinceReferenceDate: 0)
-        guard let seconds = Due.parse(time, now: now)?.timeIntervalSince(now), seconds >= 60,
-              seconds.truncatingRemainder(dividingBy: 60) == 0, Int(seconds / 60) <= EventReminder.maxDelay else { return nil }
-        return Int(seconds / 60)
-    }
-
-    var row: EventReminder? {
-        guard hasTitle, let trigger, let delay else { return nil }
-        var row = original ?? EventReminder(title: title, trigger: trigger)
-        row.title = title; row.trigger = trigger; row.delay = delay; row.frequency = frequency
-        return row
-    }
-
-    private var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    /// Why it can't be saved yet.
-    var missing: String? {
-        if delay == nil { return "Enter whole minutes under 24 hours, like 30 or 1h 30m." }
-        if !hasTitle { return "Write what it should say." }
-        return trigger == nil ? "Choose an app." : nil
-    }
-
-    // MARK: Choosing an app
-
-    /// The Finder never quits, so opening it can't start anything.
-    func findRunningApps() {
-        running = NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular && $0.localizedName != nil && $0 != .current && $0.bundleIdentifier != "com.apple.finder" }
-            .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
-    }
-
-    func choose(id: String?, name: String) {
-        guard let id else { appNote = "macOS can’t identify \(name), so Tockpin can’t tell when it opens. Choose another app."; return }
-        guard id != Bundle.main.bundleIdentifier else { appNote = "Tockpin can’t wait for itself. Choose another app."; return }
-        app = App(id: id, name: name)
-        appNote = nil
-    }
-
-    func browse() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.message = "Choose the app that starts this reminder."
-        panel.prompt = "Choose"
-        let done: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            var name = FileManager.default.displayName(atPath: url.path)
-            if name.hasSuffix(".app") { name.removeLast(4) }
-            self?.choose(id: Bundle(url: url)?.bundleIdentifier, name: name)
-        }
-        if let sheet = NSApp.keyWindow { panel.beginSheetModal(for: sheet, completionHandler: done) } else { panel.begin(completionHandler: done) }
-    }
-}
-
+/// What the Automatic tab shows over its list. Shared, because the menu-bar menu opens a reminder here too.
 @MainActor final class EventsUI: ObservableObject {
+    static let shared = EventsUI()
     @Published var draft: EventDraft?
     @Published var deleting: EventReminder?
-    /// A screenshot scene opens the page with one of these.
-    static var fixture: (draft: EventDraft?, deleting: EventReminder?)
-    init() { (draft, deleting) = Self.fixture }
+    /// How tall the page would like to be, once it has been laid out.
+    var pageHeight: CGFloat?
+    /// The window follows the page when it opens, and when a reminder needs more room.
+    enum Fit { case exactly, growing }
+    var fit: Fit?
 }
-
-private let loginNote = "Tockpin has to launch at login for this."
 
 /// The Automatic tab.
 struct EventSettings: View {
-    @StateObject private var ui = EventsUI()
+    @ObservedObject private var ui = EventsUI.shared
     @ObservedObject var reminders: EventReminders
     let s: TimerState
     let app: Desktop
     let launchAtLogin: Bool
-    let loginError: String?
+    /// The states below the reminders are as of this moment.
+    @State private var now = Date()
+
+    @State private var pointedAt: UUID?
+
+    private static let suggestions = [
+        (EventReminder(title: "Review messages", trigger: .startsUp, delay: 30), "30 min after I turn on this Mac"),
+        (EventReminder(title: "Stand up and stretch", trigger: .unlocks, delay: 50), "50 min after I unlock this Mac"),
+        (EventReminder(title: "Close the inbox", trigger: .opensApp(id: "com.apple.mail", name: "Mail"), delay: 20, frequency: .oncePerDay), "20 min after I open Mail")
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsPage(top: 28) {
-                Text("Reminders that start by themselves").font(.system(size: 14, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                SettingsHint("When you open an app, or when you turn on, wake or unlock this Mac.").padding(.top, 4).padding(.bottom, 7)
-                if reminders.rows.isEmpty {
-                    Text("For example, “Review messages” half an hour after you turn on this Mac.")
-                        .fixedSize(horizontal: false, vertical: true).padding(.top, 14)
-                } else {
-                    ForEach(reminders.rows) { row in
-                        reminder(row)
-                        SettingsRule()
+            ScrollViewReader { list in
+                SettingsPage(top: 28) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Reminders that start by themselves").font(.system(size: 14, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        SettingsHint("When you open an app, or when you turn on, wake or unlock this Mac." +
+                                     (reminders.rows.isEmpty ? " Start with one of these, or add your own." : ""))
+                            .padding(.top, 4).padding(.bottom, 7)
+                        if reminders.rows.isEmpty {
+                            ForEach(Self.suggestions, id: \.0.id) { suggestion($0, $1) }
+                        } else {
+                            ForEach(reminders.rows) { row in
+                                reminder(row)
+                                SettingsRule()
+                            }
+                        }
+                        Button("Add Reminder…") { ui.draft = EventDraft() }.padding(.top, 16)
                     }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fitWindow(to: $0) }
                 }
-                Button("Add Reminder…") { ui.draft = EventDraft() }.padding(.top, 16)
+                .onChange(of: reminders.rows.map(\.id)) { old, new in
+                    guard new.count > old.count else { return }
+                    ui.fit = .growing
+                    list.scrollTo(new.last)
+                }
             }
             if let error = reminders.error { SettingsError(text: error) { reminders.error = nil } }
         }
         .sheet(item: $ui.draft) { draft in
-            EventEditor(draft: draft, reminders: reminders, s: s, launchAtLogin: launchAtLogin, loginError: loginError)
+            EventEditor(draft: draft, reminders: reminders, s: s, launchAtLogin: launchAtLogin)
         }
-        .alert("Delete “\(Self.short(ui.deleting?.title ?? ""))”?",
+        .alert("Delete “\(EntryText.isolated(MenuContent.shortened(ui.deleting?.title ?? "", to: 60)))”?",
                isPresented: Binding(get: { ui.deleting != nil }, set: { if !$0 { ui.deleting = nil } }),
                presenting: ui.deleting) { row in
             Button("Delete", role: .destructive) { reminders.delete(row.id) }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("It won’t start again. A timer it already started keeps running.")
+        } message: { row in
+            if case .counting(let due) = reminders.status(of: row, now: now) {
+                Text("It won’t start again, and the timer it started, due \(EventState.day(due, now)), stops.")
+            } else { Text("It won’t start again.") }
         }
-        .onChange(of: reminders.rows.count) { old, new in if new > old { app.appWindows.fitSettingsPage(7, onlyGrowing: true) } }
-        .onAppear { s.checkLaunchAtLogin() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in s.checkLaunchAtLogin() }
+        .onAppear { ui.fit = .exactly; now = Date(); s.checkLaunchAtLogin() }
+        // A timer that starts, ends or comes due changes what its row says. The clock alone doesn't.
+        .onReceive(s.$timeline.map(\.running).removeDuplicates().receive(on: DispatchQueue.main)) { _ in now = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in now = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            now = Date()
+            s.checkLaunchAtLogin()
+        }
     }
 
-    private static func short(_ title: String) -> String { title.count > 60 ? title.prefix(59).trimmingCharacters(in: .whitespaces) + "…" : title }
+    private func fitWindow(to content: CGFloat) {
+        ui.pageHeight = 83 + 28 + content + 24
+        guard let fit = ui.fit else { return }
+        ui.fit = nil
+        // The window can't change its size while it is laying out this page.
+        DispatchQueue.main.async { if s.settingsTab == 7 { app.appWindows.fitSettingsPage(7, onlyGrowing: fit == .growing) } }
+    }
+
+    /// Opens the sheet filled in. Nothing is added until Save.
+    private func suggestion(_ row: EventReminder, _ words: String) -> some View {
+        Button { ui.draft = EventDraft(row, isNew: true) } label: {
+            HStack(spacing: 12) {
+                EventIcon(trigger: row.trigger).frame(width: 24)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.title).foregroundStyle(Color.tockpinBlue)
+                    Text(words).font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint("Opens a new reminder filled in like this")
+    }
 
     private func reminder(_ row: EventReminder) -> some View {
-        let detail = [row.triggerText, row.timingText, row.frequencyText].joined(separator: "  ·  ")
+        let state = EventState(row, reminders.status(of: row, now: now), now: now, launchAtLogin: launchAtLogin)
         return HStack(spacing: 12) {
             Button { ui.draft = EventDraft(row) } label: {
                 HStack(spacing: 12) {
                     EventIcon(trigger: row.trigger).frame(width: 24).opacity(row.isOn ? 1 : 0.55)
                     VStack(alignment: .leading, spacing: 4) {
-                        TimerTitle(row.title).fontWeight(.medium).lineLimit(1)
+                        TimerTitle(row.title).fontWeight(.medium).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             .foregroundStyle(row.isOn ? .primary : .secondary)
-                        Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        detail(row, state)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help(detail)
-             .accessibilityLabel("\(row.title), \(detail)").accessibilityHint("Edits this reminder")
+                }
+                .padding(.vertical, 12).frame(minHeight: 60).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(state.tooltip)
+             .accessibilityLabel(state.spoken).accessibilityHint("Edits this reminder")
+             .overlay(alignment: .bottomLeading) {
+                 if state.needsLogin {
+                     detail(row, state, link: true).padding(.leading, 36).padding(.bottom, 12)
+                 }
+             }
             Menu {
-                Button("Edit…") { ui.draft = EventDraft(row) }
-                Button("Delete…", role: .destructive) { ui.deleting = row }
+                actions(row)
             } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle()) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(pointedAt == row.id ? .primary : .secondary).fixedSize()
                 .accessibilityLabel("Options for \(row.title)")
-            SettingsSwitch(row.title, Binding(get: { row.isOn }, set: { on in
-                var changed = row
-                changed.isOn = on
-                reminders.save(changed)
-            }))
+            SettingsSwitch(row.title, Binding(get: { row.isOn }, set: { reminders.setOn(row.id, $0) }))
         }
-        .frame(minHeight: 60)
-        .contextMenu {
-            Button("Edit…") { ui.draft = EventDraft(row) }
-            Button("Delete…", role: .destructive) { ui.deleting = row }
-        }
-        .padding(.bottom, needsLogin(row) ? 30 : 0)
-        .overlay(alignment: .bottomLeading) {
-            if needsLogin(row) {
-                HStack(spacing: 8) {
-                    SettingsHint(loginNote)
-                    Button("Turn On") { s.setLaunchAtLogin(true) }.buttonStyle(.link).font(.system(size: 12))
-                        .accessibilityLabel("Turn on Launch at login")
-                }.padding(.leading, 36).padding(.bottom, 14)
-            }
-        }
+        .onHover { over in if over { pointedAt = row.id } else if pointedAt == row.id { pointedAt = nil } }
+        .contextMenu { actions(row) }
     }
 
-    private func needsLogin(_ row: EventReminder) -> Bool { row.trigger == .startsUp && row.isOn && !launchAtLogin }
+    /// The event, then how it's set, or in the same place what it's up to when that matters more.
+    /// `link`: only the button at the end, which can't be inside the button that is the row.
+    private func detail(_ row: EventReminder, _ state: EventState, link: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(row.triggerText).foregroundStyle(.secondary).truncationMode(.tail)
+                Text("  ·  ").foregroundStyle(.secondary).fixedSize()
+                Text(state.line).foregroundStyle(state.isProblem ? .primary : .secondary).fixedSize()
+            }.opacity(link ? 0 : 1).accessibilityHidden(link)
+            if state.needsLogin {
+                let label = Text("Turn On").fixedSize().frame(height: 20).contentShape(Rectangle())
+                Group {
+                    if link { Button { s.setLaunchAtLogin(true) } label: { label }.buttonStyle(.link).accessibilityLabel("Turn on Launch at login") }
+                    else { label.hidden() }
+                }.padding(.leading, 8).padding(.vertical, -2.5)
+            }
+        }.font(.system(size: 12)).lineLimit(1)
+    }
+
+    @ViewBuilder private func actions(_ row: EventReminder) -> some View {
+        Button("Edit…") { ui.draft = EventDraft(row) }
+        Button("Delete…", role: .destructive) { ui.deleting = row }
+    }
 }
 
-private struct EventIcon: View {
+/// What a reminder says about itself in the list.
+@MainActor struct EventState {
+    /// Follows the event in the row: the settings, or what keeps it from starting, or when it alerts.
+    let line: String
+    let isProblem: Bool
+    let needsLogin: Bool
+    /// The row in full, with what it did last.
+    let tooltip: String
+    let spoken: String
+
+    init(_ row: EventReminder, _ status: EventReminders.Status, now: Date, launchAtLogin: Bool) {
+        let timing = "\(row.timingText)  ·  \(row.frequencyText)"
+        var app: (name: String, isOpen: Bool)?, problem: String?, progress: String?, rest: String?
+        if case .opensApp(let id, let name) = row.trigger {
+            app = (EntryText.isolated(name), !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty)
+            if NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) == nil { problem = "Not on this Mac" }
+        }
+        needsLogin = row.isOn && row.trigger == .startsUp && !launchAtLogin
+        if needsLogin { problem = "Needs Launch at login" }
+        switch status {
+        case .neverStarted:
+            rest = "Hasn’t started yet." + (app?.isOpen == true ? " \(app?.name ?? "") is open now, so it starts the next time you open it." : "")
+        case .counting(let due): progress = "Alerts \(Self.day(due, now))"
+        case .waiting(let due): progress = "Waiting for you since \(Self.day(due, now, at: ""))"
+        case .doneToday(let date): rest = "Started today \(Self.day(date, now)). It can start again tomorrow."
+        case .last(let date): rest = "Last started \(Self.day(date, now))."
+        }
+        isProblem = row.isOn && problem != nil
+        line = row.isOn ? problem ?? progress ?? timing : timing
+        let parts = ["\(row.triggerText)  ·  \(timing)", row.isOn ? problem.map { $0 + "." } : nil, progress.map { $0 + "." }, rest].compactMap { $0 }
+        tooltip = ([row.title] + parts).joined(separator: "\n")
+        spoken = ([row.title] + parts).joined(separator: ", ")
+    }
+
+    /// "at 9:42 AM", with the day once that isn't today.
+    static func day(_ date: Date, _ now: Date, at: String = "at ", calendar: Calendar = .current) -> String {
+        let time = at + date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(date, inSameDayAs: now) { return time }
+        if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: next) { return "tomorrow " + time }
+        return date.formatted(.dateTime.day().month(.abbreviated)) + " " + time
+    }
+}
+
+struct EventIcon: View {
     let trigger: EventReminder.Trigger
 
     static func app(_ id: String, size: CGFloat) -> NSImage? {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
-        return sized(NSWorkspace.shared.icon(forFile: url.path), size)
-    }
-    /// Menus draw an image at its own size.
-    static func sized(_ icon: NSImage?, _ size: CGFloat) -> NSImage? {
-        guard let icon = icon?.copy() as? NSImage else { return nil }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
+              let icon = NSWorkspace.shared.icon(forFile: url.path).copy() as? NSImage else { return nil }
+        // Menus draw an image at its own size.
         icon.size = NSSize(width: size, height: size)
         return icon
     }
@@ -249,139 +229,14 @@ private struct EventIcon: View {
     }
 }
 
-private struct EventEditor: View {
-    @ObservedObject var draft: EventDraft
-    @ObservedObject var reminders: EventReminders
-    let s: TimerState
-    let launchAtLogin: Bool
-    let loginError: String?
-    @Environment(\.dismiss) private var dismiss
-    private enum Field { case title, time }
-    @FocusState private var focus: Field?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(draft.original == nil ? "New Reminder" : "Edit Reminder").font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader).padding(.bottom, 16)
-            Text("What should it say?").padding(.bottom, 7).accessibilityHidden(true)
-            TextField("What should it say?", text: Binding(get: { draft.title }, set: { typed in
-                draft.title = EntryText.oneLine(typed)
-                correctEditor(.title, showing: typed)
-            }), prompt: Text("Review messages"))
-                .multilineTextAlignment(draft.titleOnRight ? .trailing : .leading)
-                .modifier(EventField(editing: focus == .title))
-                .focused($focus, equals: .title)
-                .padding(.bottom, 12)
-            SettingsRow("When") {
-                Picker("When", selection: $draft.when) {
-                    ForEach(EventDraft.When.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().fixedSize()
-            }
-            event
-            SettingsRule()
-            SettingsRow("Alert") {
-                ChoiceStrip("Alert", $draft.waits, [("Right away", false), ("After", true)], width: 180)
-            }
-            if draft.waits {
-                SettingsRow("How long after", height: 36) {
-                    TextField("How long after, in minutes", text: Binding(get: { draft.time }, set: { typed in
-                        let time = EntryText.time(typed)
-                        if Due.allowsPartial(time), !time.contains(":") { draft.time = time }
-                        correctEditor(.time, showing: typed)
-                    }))
-                    .multilineTextAlignment(.center).monospacedDigit()
-                    .modifier(EventField(editing: focus == .time)).frame(width: 76)
-                    .focused($focus, equals: .time)
-                    if draft.time.allSatisfy(\.isNumber) { Text("min").accessibilityHidden(true) }
-                }.padding(.bottom, 8)
-            }
-            SettingsRule()
-            SettingsRow("How often") {
-                ChoiceStrip("How often", Binding(get: { draft.frequency }, set: draft.pick),
-                            [("Every time", .everyTime), ("Once a day", .oncePerDay)], width: 180)
-            }
-            HStack(spacing: 8) {
-                if draft.couldNotSave, let error = reminders.error {
-                    Text(error).foregroundStyle(.red).font(.caption).fixedSize(horizontal: false, vertical: true)
-                } else { SettingsHint(draft.missing ?? "") }
-                Spacer(minLength: 8)
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    guard let row = draft.row else { return }
-                    if reminders.save(row) { dismiss() } else { draft.couldNotSave = true }
-                }.keyboardShortcut(.defaultAction).disabled(draft.row == nil)
-            }.padding(.top, 14)
-        }
-        .font(.system(size: 13))
-        .padding(20).frame(width: 420)
-        .tint(Color.tockpinBlue)
-        .onAppear { draft.settleTitleSide(); focus = .title; draft.offeredLogin = !launchAtLogin }
-        .onChange(of: focus) { old, _ in if old == .title { draft.settleTitleSide() } }
-        .onChange(of: draft.waits) { _, waits in if waits { focus = .time } }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in draft.findRunningApps() }
-    }
-
-    /// SwiftUI keeps showing what was typed when the binding stores something else.
-    private func correctEditor(_ field: Field, showing typed: String) {
-        DispatchQueue.main.async {
-            let text = field == .time ? draft.time : draft.title
-            guard focus == field, let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
-                  !editor.hasMarkedText(), editor.string == typed else { return }
-            if field == .title {
-                let rightToLeft = EntryText.readsRightToLeft(text)
-                if rightToLeft != (editor.alignment == .right) { editor.alignment = rightToLeft ? .right : .left }
-            }
-            guard editor.string != text else { return }
-            let afterCaret = (editor.string as NSString).length - NSMaxRange(editor.selectedRange())
-            editor.string = text
-            editor.setSelectedRange(NSRange(location: max(0, (text as NSString).length - afterCaret), length: 0))
-        }
-    }
-
-    /// What the chosen event needs, or needs explaining.
-    @ViewBuilder private var event: some View {
-        switch draft.when {
-        case .app:
-            SettingsRow("App", height: 30) { chooser }
-            SettingsHint(draft.appNote ?? "Counts when the app starts, not when you switch to it.").padding(.top, 5).padding(.bottom, 14)
-        case .startsUp:
-            if draft.offeredLogin || !launchAtLogin {
-                SettingsRow("Launch at login", height: 30) {
-                    SettingsSwitch("Launch at login", Binding(get: { launchAtLogin }, set: s.setLaunchAtLogin))
-                }
-                SettingsHint(launchAtLogin ? loginNote : loginError ?? loginNote).padding(.top, 5).padding(.bottom, 14)
-            }
-        case .wakes:
-            SettingsHint("If it wakes up locked, it counts from when you unlock it.").padding(.bottom, 14)
-        case .unlocks: EmptyView()
-        }
-    }
-
-    private var chooser: some View {
-        Menu {
-            ForEach(draft.running, id: \.processIdentifier) { app in
-                Button { draft.choose(id: app.bundleIdentifier, name: app.localizedName ?? "") } label: {
-                    if let icon = EventIcon.sized(app.icon, 16) { Image(nsImage: icon) }
-                    Text(app.localizedName ?? "")
-                }
-            }
-            Divider()
-            Button("Choose Another App…") { draft.browse() }
-        } label: {
-            if let app = draft.app {
-                if let icon = EventIcon.app(app.id, size: 16) { Image(nsImage: icon) }
-                Text(app.name)
-            } else { Text("Choose an App") }
-        }.fixedSize().accessibilityLabel("App").accessibilityValue(draft.app?.name ?? "None")
-    }
-}
-
-/// The quick timers' field, for a sheet.
-private struct EventField: ViewModifier {
-    let editing: Bool
-    func body(content: Content) -> some View {
-        content.textFieldStyle(.plain).padding(.horizontal, 9).frame(height: 27)
-            .background(Color.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(editing ? Color.tockpinBlue : Color.primary.opacity(0.08)) }
+extension Desktop {
+    /// Opens the Automatic tab, and one reminder's sheet over it.
+    func showAutomaticReminders(editing id: UUID? = nil) {
+        // Something being edited or asked there stays as it is.
+        let isBusy = appWindows.settings?.attachedSheet != nil
+        if !isBusy { s.settingsTab = 7 }
+        settings()
+        guard !isBusy, let row = eventReminders.rows.first(where: { $0.id == id }) else { return }
+        DispatchQueue.main.async { EventsUI.shared.draft = EventDraft(row) }
     }
 }

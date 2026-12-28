@@ -20,6 +20,7 @@ extension Desktop {
         menu.addItem(withTitle: "Open Widget", action: #selector(menuEntry), keyEquivalent: "").target = self
         menu.addItem(withTitle: "History", action: #selector(menuHistory), keyEquivalent: "h").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Automatic Reminders…", action: #selector(menuAutomatic), keyEquivalent: "").target = self
         menu.addItem(.separator())
         let cancel = menu.addItem(withTitle: "Cancel Last Reminder", action: #selector(cancelLastReminder), keyEquivalent: "")
         cancel.target = self
@@ -45,6 +46,7 @@ extension Desktop {
             actions.addItem(.separator())
             actions.addItem(withTitle: "Done", action: #selector(menuCompleteMissed), keyEquivalent: "")
             for action in actions.items { action.target = self; action.representedObject = row }
+            addAutomaticItem(for: row.id, to: actions)
             item.submenu = actions
         }
         let hidden = missed.rows.count - MenuContent.limit
@@ -68,9 +70,19 @@ extension Desktop {
             actions.addItem(withTitle: row.kind == .task ? "Done" : "Close", action: #selector(menuFinishTimer), keyEquivalent: "")
             actions.addItem(withTitle: "Cancel", action: #selector(menuCancelTimer), keyEquivalent: "")
             for action in actions.items { action.target = self; action.representedObject = row.id }
+            addAutomaticItem(for: row.id, to: actions)
             item.submenu = actions
         }
         menu.addItem(.separator())
+    }
+
+    /// Says where a timer nobody set by hand came from.
+    private func addAutomaticItem(for timer: UUID, to actions: NSMenu) {
+        guard let reminder = eventReminders.reminder(startedBy: timer) else { return }
+        actions.addItem(.separator())
+        let item = actions.addItem(withTitle: "Edit Automatic Reminder…", action: #selector(menuAutomatic), keyEquivalent: "")
+        item.target = self
+        item.representedObject = reminder.id
     }
 
     func showStatusMenu() {
@@ -105,4 +117,5 @@ extension Desktop {
     @objc private func menuHistory() { history() }
     @objc private func menuUpdate() { updates.openReleasePage() }
     @objc private func menuSettings() { settings() }
+    @objc private func menuAutomatic(_ item: NSMenuItem) { showAutomaticReminders(editing: item.representedObject as? UUID) }
 }
