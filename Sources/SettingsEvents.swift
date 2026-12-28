@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 
     let original: EventReminder?
     @Published var title = ""
+    /// Changing the side of a field that is being edited ends the editing, so this waits for the focus to leave.
+    @Published private(set) var titleOnRight = false
     @Published var when = When.app { didSet { if !pickedFrequency { frequency = Self.usualFrequency(when) } } }
     @Published var app: App?
     @Published var appNote: String?
@@ -40,6 +42,7 @@ import UniformTypeIdentifiers
         pick(row.frequency)
     }
 
+    func settleTitleSide() { titleOnRight = EntryText.readsRightToLeft(title) }
     func pick(_ value: EventReminder.Frequency) { frequency = value; pickedFrequency = true }
     private static func usualFrequency(_ when: When) -> EventReminder.Frequency {
         switch when {
@@ -186,7 +189,7 @@ struct EventSettings: View {
             Menu {
                 Button("Edit…") { ui.draft = EventDraft(row) }
                 Button("Delete…", role: .destructive) { ui.deleting = row }
-            } label: { RoundedIcon(.more, size: 15) }
+            } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("Options for \(row.title)")
             SettingsSwitch(row.title, Binding(get: { row.isOn }, set: { on in
@@ -257,9 +260,11 @@ private struct EventEditor: View {
             Text(draft.original == nil ? "New Reminder" : "Edit Reminder").font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader).padding(.bottom, 16)
             Text("What should it say?").padding(.bottom, 7).accessibilityHidden(true)
-            TextField("What should it say?", text: Binding(get: { draft.title }, set: { draft.title = EntryText.oneLine($0) }),
-                      prompt: Text("Review messages"))
-                .environment(\.layoutDirection, EntryText.readsRightToLeft(draft.title) ? .rightToLeft : .leftToRight)
+            TextField("What should it say?", text: Binding(get: { draft.title }, set: { typed in
+                draft.title = EntryText.oneLine(typed)
+                correctEditor(.title, showing: typed)
+            }), prompt: Text("Review messages"))
+                .multilineTextAlignment(draft.titleOnRight ? .trailing : .leading)
                 .modifier(EventField(editing: focus == .title))
                 .focused($focus, equals: .title)
                 .padding(.bottom, 12)
@@ -278,6 +283,7 @@ private struct EventEditor: View {
                     TextField("How long after, in minutes", text: Binding(get: { draft.time }, set: { typed in
                         let time = EntryText.time(typed)
                         if Due.allowsPartial(time), !time.contains(":") { draft.time = time }
+                        correctEditor(.time, showing: typed)
                     }))
                     .multilineTextAlignment(.center).monospacedDigit()
                     .modifier(EventField(editing: focus == .time)).frame(width: 76)
@@ -305,9 +311,27 @@ private struct EventEditor: View {
         .font(.system(size: 13))
         .padding(20).frame(width: 420)
         .tint(Color.tockpinBlue)
-        .onAppear { focus = .title; draft.offeredLogin = !launchAtLogin }
+        .onAppear { draft.settleTitleSide(); focus = .title; draft.offeredLogin = !launchAtLogin }
+        .onChange(of: focus) { old, _ in if old == .title { draft.settleTitleSide() } }
         .onChange(of: draft.waits) { _, waits in if waits { focus = .time } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in draft.findRunningApps() }
+    }
+
+    /// SwiftUI keeps showing what was typed when the binding stores something else.
+    private func correctEditor(_ field: Field, showing typed: String) {
+        DispatchQueue.main.async {
+            let text = field == .time ? draft.time : draft.title
+            guard focus == field, let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  !editor.hasMarkedText(), editor.string == typed else { return }
+            if field == .title {
+                let rightToLeft = EntryText.readsRightToLeft(text)
+                if rightToLeft != (editor.alignment == .right) { editor.alignment = rightToLeft ? .right : .left }
+            }
+            guard editor.string != text else { return }
+            let afterCaret = (editor.string as NSString).length - NSMaxRange(editor.selectedRange())
+            editor.string = text
+            editor.setSelectedRange(NSRange(location: max(0, (text as NSString).length - afterCaret), length: 0))
+        }
     }
 
     /// What the chosen event needs, or needs explaining.

@@ -3,6 +3,13 @@ import AppKit
 // Screenshot scenes for reminders that start from a Mac event. The rows are kept in memory only.
 extension Desktop {
     func showEventsFixture(_ scene: String) -> Bool {
+        /// As from the keyboard, into the field that has the focus.
+        func type(_ text: String, after delay: Double) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+                editor.insertText(text, replacementRange: editor.selectedRange())
+            }
+        }
         switch scene {
         case "events-empty": break
         case "events-list":
@@ -21,10 +28,17 @@ extension Desktop {
             EventsUI.fixture = draft
         case "events-add-startup":
             let draft = EventDraft()
-            draft.title = "راجع رسايل العملاء"
             draft.when = .startsUp
-            draft.waits = true
             EventsUI.fixture = draft
+            type("راجع رسايل العملاء", after: 1.2)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { draft.waits = true }
+            for (i, key) in ["٤", "٥", "x"].enumerated() { type(key, after: 1.9 + 0.2 * Double(i)) }
+        case "events-add-invalid":
+            let draft = EventDraft()
+            draft.waits = true
+            draft.time = "0"
+            EventsUI.fixture = draft
+            for (i, word) in ["ابعت", " عرض السعر", " لـ Sara"].enumerated() { type(word, after: 1.2 + 0.2 * Double(i)) }
         default: return false
         }
         s.settingsTab = 7
