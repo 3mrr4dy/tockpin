@@ -28,7 +28,7 @@ final class KeyPanel: NSPanel {
     private let trayLabel = TrayLabel()
     lazy var position = WidgetPosition(state: s, panel: widget, remembers: !testing)
     lazy var alerts = AlertOverlays(state: s, testing: testing)
-    private var regularAlerts: RegularAlerts?
+    var regularAlerts: RegularAlerts?
     private lazy var appWindows = AppWindows(app: self, state: s, remembersFrames: !testing)
     private lazy var shortcuts = ShortcutCenter(state: s) { [weak self] id in self?.shortcutPressed(id) }
     private var observers: [Any] = []
@@ -410,9 +410,9 @@ final class KeyPanel: NSPanel {
     }
 
     private func showNextAlert(_ pending: [Entry]) {
-        let candidate = s.fullScreen ? pending.first(where: {
-            dismissedAlerts[$0.id] != $0.dueAt && regularAlerts?.covers($0.id) != true
-        }) : nil
+        let candidate = pending.first {
+            dismissedAlerts[$0.id] != $0.dueAt && (regularAlerts?.needsFullScreen($0.id) ?? s.fullScreen)
+        }
         if alerts.previewing {
             guard candidate != nil else { updateIdleHide(); return }
             alerts.cancelPreview()

@@ -1,8 +1,15 @@
 import Foundation
 import UserNotifications
 
+@MainActor protocol NotificationService {
+    func statusLabel() async -> String
+    func authorize() async throws
+    func deliver(id: UUID, title: String, kind: Kind, sound: AlertSoundChoice, interactive: Bool) async throws
+    func remove(_ id: UUID)
+}
+
 @MainActor
-final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
+final class SystemNotifications: NSObject, NotificationService, UNUserNotificationCenterDelegate {
     private static let categoryID = "tockpin.timer"
     private static let completeID = "tockpin.complete"
     private static let snoozePrefix = "tockpin.snooze."
@@ -56,7 +63,7 @@ final class SystemNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard settings.alertSetting == .enabled else { throw DeliveryError.alertsDisabled }
     }
 
-    func deliver(id: UUID, title: String, kind: Kind, sound: AlertSoundChoice, interactive: Bool = true) async throws {
+    func deliver(id: UUID, title: String, kind: Kind, sound: AlertSoundChoice, interactive: Bool) async throws {
         try await checkDeliverySettings()
         try Task.checkCancellation()
         let content = UNMutableNotificationContent()

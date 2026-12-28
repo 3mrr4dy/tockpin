@@ -1,52 +1,56 @@
 import Foundation
 
-/// Posts due timers to Notification Center and remembers which ones were posted.
+/// Posts due timers to Notification Center and remembers what became of each.
 @MainActor final class RegularAlerts {
     private let s: TimerState
-    private let service: SystemNotifications
+    private let service: NotificationService
+    private var log: DeliveryLog
     private var deliveries: [UUID: Task<Void, Never>] = [:]
-    private var attempted = Set<UUID>()
-    private var posted = Set<UUID>()
+    private var reportedFailure: String?
 
-    init(state: TimerState, service: SystemNotifications) {
+    /// Create it before the first tick, see DeliveryLog.
+    init(state: TimerState, service: NotificationService) {
         s = state
         self.service = service
+        log = DeliveryLog(pending: state.timeline.pending, fullScreen: state.fullScreen)
     }
 
-    /// Whether a notification for this timer was posted, or is on its way.
-    func covers(_ id: UUID) -> Bool {
-        attempted.contains(id) && (posted.contains(id) || deliveries[id] != nil)
-    }
+    /// Whether this due timer has to be shown full screen.
+    func needsFullScreen(_ id: UUID) -> Bool { s.fullScreen ? !log.covers(id) : log.failed(id) }
 
     func refresh(_ pending: [Entry]) {
         // Prune only timers that ended or were rescheduled. Previously posted alerts can
         // remain in Notification Center when the presentation mode changes.
-        for id in attempted.subtracting(pending.map(\.id)) {
+        for id in log.prune(keeping: pending) {
             deliveries.removeValue(forKey: id)?.cancel()
-            attempted.remove(id)
-            posted.remove(id)
             service.remove(id)
         }
         guard !s.fullScreen else { return }
-        for row in pending where attempted.insert(row.id).inserted {
+        for row in pending where log.begin(row.id) {
             deliveries[row.id] = Task { @MainActor [weak self] in await self?.deliver(row) }
         }
     }
 
     private func deliver(_ row: Entry) async {
-        defer { deliveries[row.id] = nil }
         do {
-            try await service.deliver(id: row.id, title: row.title, kind: row.kind, sound: s.alertSound(for: row.kind))
-            if !s.timeline.pending.contains(where: { $0.id == row.id }) {
-                service.remove(row.id)
-            } else if !Task.isCancelled {
-                posted.insert(row.id)
+            try await service.deliver(id: row.id, title: row.title, kind: row.kind,
+                                      sound: s.alertSound(for: row.kind), interactive: true)
+            guard !Task.isCancelled else {
+                // The timer ended or was rescheduled while the request was pending.
+                if !s.timeline.pending.contains(where: { $0.id == row.id }) { service.remove(row.id) }
+                return
             }
-        } catch is CancellationError {
-            // Timer state changed while the request was pending.
+            log.finish(row.id, posted: true)
+            if reportedFailure != nil && s.error == reportedFailure { s.error = nil }
+            reportedFailure = nil
         } catch {
-            s.error = error.localizedDescription
+            guard !Task.isCancelled else { return }
+            log.finish(row.id, posted: false)
+            reportedFailure = error.localizedDescription
+            s.error = reportedFailure
+            s.onChange?()
         }
+        deliveries[row.id] = nil
     }
 
     /// Switches from full-screen alerts once macOS allows notifications. Returns whether it switched.
@@ -54,7 +58,7 @@ import Foundation
         do {
             try await service.authorize()
             s.error = nil
-            attempted.formIntersection(posted.union(deliveries.keys))
+            log.forgetFailures()
             s.fullScreen = false
             return true
         } catch {
