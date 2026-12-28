@@ -28,13 +28,71 @@ jobs:
           tag="v$version"
           test -f ".github/release-notes/$tag.md" || { echo "::error::Add .github/release-notes/$tag.md"; exit 1; }
           echo "TAG=$tag" >> "$GITHUB_ENV"
-          echo "ASSET=build/Tockpin-$tag-macOS-arm64.dmg" >> "$GITHUB_ENV"
+          echo "ASSET=build/Tockpin-$tag-macOS.dmg" >> "$GITHUB_ENV"
+      # Signing is optional: with none of these secrets the app is signed ad hoc. See docs/RELEASING.md.
+      - name: Prepare signing
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          missing=()
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -eq 5 ]; then
+            echo "::notice::No signing secrets, so this build is signed ad hoc and macOS will ask people to approve it."
+            exit 0
+          fi
+          [ ${#missing[@]} -eq 0 ] || { echo "::error::Signing is half set up. Missing: ${missing[*]}"; exit 1; }
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          printf %s "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')
+          [ -n "$identity" ] || { echo "::error::MACOS_CERTIFICATE holds no valid Developer ID Application certificate."; exit 1; }
+          echo "TOCKPIN_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Build
         run: ./build.sh
       - name: Model tests
         run: ./test.sh
       - name: Package
         run: Tools/MakeDMG.sh "$ASSET"
+      - name: Notarize
+        if: env.TOCKPIN_SIGN_IDENTITY != ''
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          umask 077
+          printf %s "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          account=(--key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+          xcrun notarytool submit "$ASSET" "${account[@]}" --wait --timeout 45m --output-format json > "$RUNNER_TEMP/notary.json" ||
+            { cat "$RUNNER_TEMP/notary.json"; exit 1; }
+          if [ "$(jq -r .status "$RUNNER_TEMP/notary.json")" != Accepted ]; then
+            xcrun notarytool log "$(jq -r .id "$RUNNER_TEMP/notary.json")" "${account[@]}"
+            echo "::error::Apple's notary service didn't accept this build."
+            exit 1
+          fi
+          xcrun stapler staple "$ASSET"
+          xcrun stapler validate "$ASSET"
+          spctl -a -vv -t open --context context:primary-signature "$ASSET"
+          spctl -a -vv build/Tockpin.app
+      - name: Remove signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
       - name: Create or refresh the draft
         run: |
           notes=".github/release-notes/$TAG.md"
