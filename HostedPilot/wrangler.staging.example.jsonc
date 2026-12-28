@@ -6,12 +6,17 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
+  // Only the service's own event lines, which hold no IDs, addresses or titles. Invocation logs would keep URLs and addresses.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "vars": {
     "PILOT_ORIGIN": "https://tockpin-hosted-pilot-staging.YOUR-APPROVED-SUBDOMAIN.workers.dev",
     "PILOT_CALLBACKS": "https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
   },
-  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "NEW-STAGING-ONLY-KV-ID" }],
   "durable_objects": { "bindings": [{ "name": "ENROLLMENTS", "class_name": "HostedEnrollment" }] },
-  "migrations": [{ "tag": "pilot-v1", "new_sqlite_classes": ["HostedEnrollment"] }]
+  "migrations": [{ "tag": "pilot-v1", "new_sqlite_classes": ["HostedEnrollment"] }],
+  // PAIR_LIMITER: new connections per network. CALL_LIMITER: tool calls per connection.
+  "ratelimits": [
+    { "name": "PAIR_LIMITER", "namespace_id": "1001", "simple": { "limit": 6, "period": 60 } },
+    { "name": "CALL_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+  ]
 }

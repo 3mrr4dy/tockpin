@@ -60,22 +60,27 @@ const subrequest = (path, body, headers = {}) => new Request(`https://tockpin.in
 });
 const toText = (text, isError = false) => ({ content: [{type: "text", text}], isError });
 const acknowledged = {
-  not_sent: "Nothing was scheduled: the paired Mac is not connected.",
-  busy: "Nothing was sent: the paired Mac is busy.",
-  rejected: "The paired Mac could not save or fulfill the request.",
-  unconfirmed: "The Mac received a request, but its result was not confirmed. Check active timers before retrying.",
+  not_sent: "Nothing was sent: the person's Mac is not connected. Ask them to wake the Mac, open Tockpin and check that it is online, then try again.",
+  busy: "Nothing was sent: the Mac is still working on earlier requests. Wait a few seconds, then try once more.",
+  rate_limited: "Nothing was sent: too many requests in the last minute. Wait a minute, then try once more.",
+  unconfirmed: "The request was sent, but the Mac did not answer in time. It may be asleep or offline, and the change may or may not have happened. Check list_active_timers before retrying.",
+};
+const refused = {
+  create_reminder: "The Mac did not save the reminder. Ask the person to check Tockpin on their Mac.",
+  cancel_reminder: "The Mac did not cancel anything. The reminder may have already ended: check list_active_timers.",
 };
 async function askDevice(deviceRoom, tool, args) {
   try {
     const response = await deviceRoom.fetch(subrequest("/command", {tool, arguments: args}));
     if (response.status === 400) return toText("Nothing was sent: the request was invalid. " + (tool === "create_reminder" ? TITLE_RULE + " and 1–999 minutes." : "Check the arguments."), true);
-    if (!response.ok) return toText("The relay could not confirm this request. Check the Mac before retrying.", true);
+    if (!response.ok) return toText("Tockpin's connection service could not confirm this request. Check list_active_timers before retrying.", true);
     const result = await response.json();
     if (result.status === "saved") return toText(JSON.stringify(result));
     if (["listed", "online", "cancelled"].includes(result.status)) return toText(JSON.stringify(result));
     if (tool === "get_mac_status") return toText(JSON.stringify({
       status: result.status === "not_sent" ? "offline" : "unknown",
     }));
+    if (result.status === "rejected") return toText(refused[tool] ?? "The Mac could not answer this request. Ask the person to check Tockpin on their Mac.", true);
     return toText(acknowledged[result.status] ?? "The result could not be confirmed.", true);
   } catch { return toText(acknowledged.unconfirmed, true); }
 }
@@ -85,20 +90,24 @@ export function mcpHandler(request, env, ctx, deviceRoom = room(env)) {
   return createMcpHandler(() => {
     const server = new McpServer({ name: "Tockpin", version: "0.1.0" });
     if (scopes?.includes("timers:create")) server.registerTool("create_reminder", {
+      title: "Start a reminder",
       description: `Start a one-off reminder on the paired Mac. The title is one line of at most ${MAX_TITLE_SCALARS} characters. Do not retry a result reported as unconfirmed.`,
       inputSchema: z.object({title: z.string().min(1).max(MAX_TITLE_SCALARS * 2).refine(validTitle, TITLE_RULE), minutes: z.number().int().min(1).max(999)}),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     }, (args) => askDevice(deviceRoom, "create_reminder", args));
     if (scopes?.includes("timers:read")) server.registerTool("list_active_timers", {
+      title: "List active timers",
       description: "Read active timer titles and deadlines from the paired Mac. Does not read history.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, () => askDevice(deviceRoom, "list_active_timers", {}));
     if (scopes?.includes("timers:read")) server.registerTool("get_mac_status", {
+      title: "Check the Mac",
       description: "Check whether the paired Mac is responding now. Does not read timers or history.",
       inputSchema: z.object({}),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     }, () => askDevice(deviceRoom, "get_mac_status", {}));
     if (scopes?.includes("timers:cancel")) server.registerTool("cancel_reminder", {
+      title: "Cancel a reminder",
       description: "Cancel one active Tockpin reminder chosen by the user, by its exact ID from list_active_timers. Does not cancel tasks, delete history or retry an unconfirmed result.",
       inputSchema: z.object({ reminderId: z.uuid() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },

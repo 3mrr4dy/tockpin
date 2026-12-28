@@ -4,6 +4,10 @@ import {digest,equalDigest,randomSecret,validSecret} from "../RemoteMCP/src/pair
 import {hash} from "./pairing.mjs";
 import {setupStyle,setupScript} from "./setup-ui.mjs";
 import {brandIcon} from "./setup-brand.mjs";
+import {MAX_CLIENT_ID,accepts,assistantFor,register} from "./assistants.mjs";
+import {OAuthStore} from "./oauth-store.mjs";
+import {log,problem} from "./log.mjs";
+import {network} from "./network.mjs";
 export {HostedEnrollment} from "./hosted-room.mjs";
 
 const SCOPES = ["timers:cancel","timers:create","timers:read"];
@@ -21,25 +25,21 @@ const page = (content, {status=200, headers, callbackOrigin="",script=false}={})
     "</main></body></html>",{status,headers:h});
 };
 const fail = (status=403) => new Response(null,{status,headers:http});
+const unsupported = () => page("<h1>Tockpin can’t accept this request</h1><p>Remove Tockpin from your assistant, then connect again from Tockpin on your Mac.</p>",{status:403});
 const esc = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const room = (env,id) => env.ENROLLMENTS.getByName(id);
 const post = (stub,path,data) => stub.fetch("https://tockpin.internal"+path,{
   method:"POST",body:JSON.stringify(data),headers:{"Content-Type":"application/json"}
 });
-// Assistants the hosted service accepts, by OAuth callback. PILOT_CALLBACKS can only narrow this list.
-const ASSISTANTS = {
-  "https://chatgpt.com/connector_platform_oauth_redirect": "ChatGPT",
-  "https://claude.ai/api/mcp/auth_callback": "Claude",
-  "https://claude.com/api/mcp/auth_callback": "Claude",
-};
-const callbacks = env => (env.PILOT_CALLBACKS ?? "").split(",").map(v=>v.trim()).filter(v=>ASSISTANTS[v]);
-const callbackOrigins = env => [...new Set(callbacks(env).map(v=>new URL(v).origin))].join(" ");
 // Without PILOT_INVITE, anyone with Tockpin can start a connection (public mode). Unapproved
-// requests expire after 10 minutes. An optional PAIR_LIMITER rate-limit binding caps starts per address.
+// requests expire after 10 minutes. The optional PAIR_LIMITER and CALL_LIMITER rate-limit bindings cap
+// starts per address and tool calls per connection.
 const openEnrollment = env => !env.PILOT_INVITE;
+const allowed = async (limiter,key) => !limiter || (await limiter.limit({key})).success;
+const GRANT_LIFE = 90 * 86_400;
 const bearer = req => req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
 const cookieValue = req => req.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-tockpin-pilot=([a-f0-9]{64})\.([a-f0-9]{64})(?:;|$)/);
-async function input(req) {
+async function input(req,limit=2048) {
   if (!req.headers.get("content-type")?.startsWith("application/json") || !req.body) return null;
   const reader = req.body.getReader();
   let data = "", bytes = 0;
@@ -48,12 +48,12 @@ async function input(req) {
     const {done,value} = await reader.read();
     if (done) break;
     bytes += value.byteLength;
-    if (bytes > 2048) { await reader.cancel(); return null; }
+    if (bytes > limit) { await reader.cancel(); return null; }
     data += decoder.decode(value,{stream:true});
   }
   try { return JSON.parse(data+decoder.decode()); } catch { return null; }
 }
-const asset = (content,type) => new Response(content,{headers:{...http,"Content-Type":type}});
+const asset = (content,type) => new Response(content,{headers:{...http,"Cache-Control":"public, max-age=3600","Content-Type":type}});
 const approvalForm = (handle,client,assistant="your assistant") => '<form id="approval" method="post" action="/authorize" data-assistant="'+esc(assistant)+'">'+
   '<input type="hidden" name="handle" value="'+esc(handle)+'"><input type="hidden" name="client" value="'+esc(client)+'">'+
   '<noscript><button type="submit">Return to '+esc(assistant)+'</button></noscript></form><script src="/setup.js"></script>';
@@ -61,11 +61,16 @@ const approvalForm = (handle,client,assistant="your assistant") => '<form id="ap
 const defaultHandler = {
   async fetch(req,env) {
     const url = new URL(req.url), origin = url.origin, method = req.method;
-    if (url.pathname === "/health" && method === "GET") return Response.json({status:"ok",mode:openEnrollment(env) ? "public" : "private-pilot"},{headers:http});
+    if (url.pathname === "/health" && method === "GET") {
+      await room(env,"health").ping();
+      return Response.json({status:"ok",mode:openEnrollment(env) ? "public" : "private-pilot"},{headers:http});
+    }
     if (url.pathname === "/pair/start" && method === "POST") {
       if (openEnrollment(env)) {
-        const address = req.headers.get("CF-Connecting-IP") ?? "unknown";
-        if (env.PAIR_LIMITER && !(await env.PAIR_LIMITER.limit({key:address})).success) return fail(429);
+        if (!(await allowed(env.PAIR_LIMITER,network(req.headers.get("CF-Connecting-IP"))))) {
+          log("start_limited");
+          return new Response(null,{status:429,headers:{...http,"Retry-After":"60"}});
+        }
       } else {
         const pilot = bearer(req);
         if (!validSecret(env.PILOT_INVITE) || !pilot || !equalDigest(await digest(pilot),await digest(env.PILOT_INVITE))) return fail();
@@ -74,7 +79,9 @@ const defaultHandler = {
       if (!data) return fail(400);
       const id = randomSecret();
       const initialized = await post(room(env,id),"/start",data);
-      return initialized.ok ? Response.json({id},{headers:http}) : fail(400);
+      if (!initialized.ok) return fail(400);
+      log("start");
+      return Response.json({id},{headers:http});
     }
     if (method === "GET" && url.pathname === "/favicon.svg") return asset(brandIcon,"image/svg+xml");
     if (method === "GET" && url.pathname === "/setup.css") return asset(setupStyle,"text/css; charset=utf-8");
@@ -83,10 +90,12 @@ const defaultHandler = {
       // A hand-off, not a page to read: it ties this browser to the Mac's request, then goes
       // straight to the assistant's connector settings. The Mac has already copied the link.
       const assistant = url.searchParams.get("to") === "claude" ? "Claude" : "ChatGPT";
-      const settings = assistant === "Claude" ? "https://claude.ai/settings/connectors" : "https://chatgpt.com/plugins";
-      if (!callbacks(env).some(v=>ASSISTANTS[v] === assistant)) return page("<h1>Not available</h1><p>This service doesn’t accept "+assistant+" yet.</p>",{status:404});
+      // Claude can open its form with the link already filled in. ChatGPT has no such address.
+      const settings = assistant === "Claude" ? "https://claude.ai/customize/connectors?"+new URLSearchParams({
+        modal:"add-custom-connector",connectorName:"Tockpin",connectorUrl:origin+"/mcp"}) : "https://chatgpt.com/plugins";
+      if (!accepts(env,assistant)) return page("<h1>Not available</h1><p>This service doesn’t accept "+assistant+" yet.</p>",{status:404});
       return page('<h1 id="opening" data-to="'+esc(settings)+'">Opening '+esc(assistant)+'…</h1>'+
-        '<p id="pair-message">Paste the Tockpin link there, then approve on your Mac.</p>'+
+        '<p id="pair-message">'+(assistant === "Claude" ? "Add Tockpin there" : "Paste the Tockpin link there")+', then approve on your Mac.</p>'+
         '<noscript><a class="primary" href="'+esc(settings)+'">Open '+esc(assistant)+'</a></noscript><script src="/setup.js"></script>',{script:true});
     }
     if (url.pathname === "/pair/browser" && method === "POST") {
@@ -115,7 +124,7 @@ const defaultHandler = {
       if (method !== "POST" || req.headers.get("origin") !== origin) return fail();
       const browser = cookieValue(req), payload = await input(req);
       if (!browser || typeof payload?.handle !== "string" || typeof payload?.client !== "string" ||
-          payload.handle.length > 2048 || payload.client.length > 128) return fail();
+          payload.handle.length > 2048 || payload.client.length > MAX_CLIENT_ID) return fail();
       const result = await post(room(env,browser[1]),"/finish-status",{
         handleHash:await hash(payload.handle),oauthClientID:payload.client
       });
@@ -123,7 +132,7 @@ const defaultHandler = {
     }
     if (url.pathname !== "/authorize") return fail(404);
     const enrollment = cookieValue(req);
-    if (!enrollment) return page("<h1>Start on your Mac</h1><p>Use Tockpin to start this private connection in the same browser.</p>",{status:403});
+    if (!enrollment) return page("<h1>Start on your Mac</h1><p>Open Tockpin on your Mac, choose Connect in its Assistants settings, and finish in the browser it opens.</p>",{status:403});
     const [,id,claim] = enrollment;
     const api = env.OAUTH_PROVIDER;
     try {
@@ -131,10 +140,10 @@ const defaultHandler = {
         const pending = await api.parseAuthRequest(req);
         if (pending.responseType !== "code" || pending.codeChallengeMethod !== "S256" ||
             !pending.codeChallenge || !pending.state || pending.resource !== origin+"/mcp" ||
-            !callbacks(env).includes(pending.redirectUri)) return fail();
-        const assistant = ASSISTANTS[pending.redirectUri];
+            !assistantFor(env,pending.redirectUri)) return unsupported();
+        const assistant = assistantFor(env,pending.redirectUri);
         const scopes = SCOPES.filter(s=>pending.scope.includes(s));
-        if (scopes.length === 0) return fail();
+        if (scopes.length === 0) return unsupported();
         const requestHash = await hash(url.search);
         const stub = room(env,id);
         const resumed = await post(stub,"/resume",{claim,requestHash,oauthClientID:pending.clientId});
@@ -169,7 +178,7 @@ const defaultHandler = {
         if (!handle || !client) return fail(400);
         const result = await post(room(env,id),"/finish",{handleHash:await hash(handle),oauthClientID:client});
         if (!result.ok) return page('<h1>Waiting for your Mac</h1><p id="wait-hint" role="status">Approve in Tockpin. If the request expired, start again.</p>'+
-          approvalForm(handle,client),{status:409,callbackOrigin:callbackOrigins(env),script:true});
+          approvalForm(handle,client),{status:409,callbackOrigin:"https://chatgpt.com https://claude.ai https://claude.com",script:true});
         const {approved,scopes} = await result.json();
         const allowedScopes = [...scopes,"offline_access"];
         if (!approved) {
@@ -187,28 +196,70 @@ const defaultHandler = {
         return new Response(null,{status:303,headers:consent.headers});
       }
       return fail(405);
-    } catch { return page("<h1>Connection expired</h1><p>Start again from Tockpin.</p>",{status:400}); }
+    } catch (error) {
+      problem("authorize_failed",error);
+      return page("<h1>Connection expired</h1><p>Start again from Tockpin.</p>",{status:400});
+    }
   }
 };
+// A busy or unavailable service must read as "try later", never as "your connection is gone".
+const unavailable = () => new Response(JSON.stringify({error:"temporarily_unavailable",
+  error_description:"Tockpin’s connection service is busy or unavailable. Your connection is still saved. Try again in a few minutes."}),
+  {status:503,headers:{...http,"Content-Type":"application/json","Retry-After":"60"}});
+
+async function registration(req,env) {
+  if (req.method === "OPTIONS") return null;
+  if (req.method !== "POST") return new Response(null,{status:405,headers:{...http,Allow:"POST"}});
+  const registered = register(env,await input(req,16_384));
+  if (registered) return Response.json(registered,{status:201,headers:{...http,"Access-Control-Allow-Origin":"*"}});
+  log("registration_refused");
+  return Response.json({error:"invalid_redirect_uri",
+    error_description:"Tockpin connects to ChatGPT and to Claude on the web, desktop and mobile. Other apps can use a self-hosted Tockpin server."},
+    {status:400,headers:{...http,"Access-Control-Allow-Origin":"*"}});
+}
+
+const apiHandler = {
+  async fetch(request,env,context) {
+    const id = context.props?.enrollment;
+    if (!validSecret(id)) return fail(401);
+    // The connection was checked when its token was read. This only adds a limit and a count to each call.
+    const mac = {fetch:async command=>{
+      if (!(await allowed(env.CALL_LIMITER,id))) { log("call_limited"); return Response.json({status:"rate_limited"}); }
+      return room(env,id).fetch(command);
+    }};
+    return mcpHandler(request,env,context,mac);
+  }
+};
+
+async function serve(req,env,ctx,url) {
+  const origin = url.origin;
+  if (url.pathname === "/oauth/register") {
+    const answer = await registration(req,env);
+    if (answer) return answer;
+  }
+  const bindings = {...env,OAUTH_KV:new OAuthStore(env,room,{browser:cookieValue(req)?.[1],request:url.pathname === "/mcp"})};
+  const response = await new OAuthProvider({
+    authorizeEndpoint:"/authorize",tokenEndpoint:"/oauth/token",clientRegistrationEndpoint:"/oauth/register",
+    scopesSupported:[...SCOPES,"offline_access"],apiRoute:"/mcp",
+    // A connection stays while the assistant keeps using it and ends after 90 unused days.
+    refreshTokenTTL:GRANT_LIFE,refreshTokenIdleTTL:GRANT_LIFE,
+    resourceMetadata:{resource:origin+"/mcp",authorization_servers:[origin],resource_name:"Tockpin"},
+    onError({status,internal}) {
+      // Expired tokens are part of normal use: the assistant refreshes and carries on.
+      if (internal?.reason !== "token_expired" && internal?.reason !== "token_not_found") log("oauth_error",{status,category:internal?.category,reason:internal?.reason});
+    },
+    defaultHandler,apiHandler
+  }).fetch(req,bindings,ctx);
+  if (url.pathname !== "/.well-known/oauth-authorization-server" || !response.ok) return response;
+  // Every client is public, so don't offer secrets that registration never hands out.
+  return Response.json({...await response.json(),token_endpoint_auth_methods_supported:["none"]},{headers:response.headers});
+}
+
 export default {
-  fetch(req,env,ctx) {
-    const origin = new URL(req.url).origin;
+  async fetch(req,env,ctx) {
+    const url = new URL(req.url), origin = url.origin;
     if (!env.PILOT_ORIGIN || origin !== env.PILOT_ORIGIN || !origin.startsWith("https://")) return fail(404);
-    return new OAuthProvider({
-      authorizeEndpoint:"/authorize",tokenEndpoint:"/oauth/token",clientRegistrationEndpoint:"/oauth/register",
-      scopesSupported:[...SCOPES,"offline_access"],apiRoute:"/mcp",
-      resourceMetadata:{resource:origin+"/mcp",authorization_servers:[origin]},defaultHandler,
-      apiHandler:{
-        async fetch(request,bindings,context) {
-          const id = context.props?.enrollment;
-          if (!validSecret(id)) return fail(401);
-          const stub = room(bindings,id);
-          if (!(await stub.fetch("https://tockpin.internal/grant-status")).ok) return fail(401);
-          const response = await mcpHandler(request,bindings,context,stub);
-          if (response.ok) await post(stub,"/assistant-seen",{});
-          return response;
-        }
-      }
-    }).fetch(req,env,ctx);
+    try { return await serve(req,env,ctx,url); }
+    catch (error) { problem("unavailable",error); return unavailable(); }
   }
 };

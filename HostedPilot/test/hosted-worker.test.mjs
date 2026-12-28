@@ -15,7 +15,7 @@ test("private hosted Worker: OAuth grant requires an independently approved Mac 
   const pilot = random();
   const runtime = new Miniflare({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"2026-08-05",
     compatibilityFlags:["nodejs_compat","global_fetch_strictly_public"],
-    bindings:{PILOT_ORIGIN:origin,PILOT_CALLBACKS:callback,PILOT_INVITE:pilot},kvNamespaces:["OAUTH_KV"],
+    bindings:{PILOT_ORIGIN:origin,PILOT_CALLBACKS:callback,PILOT_INVITE:pilot},
     durableObjects:{ENROLLMENTS:{className:"HostedEnrollment",useSQLite:true}}});
   const fetch = (path,opts={}) => runtime.dispatchFetch(origin+path,{...opts,redirect:"manual"});
   try {
@@ -150,7 +150,7 @@ test("public hosted Worker: starts without an invite and names Claude in the Mac
   const claude = "https://claude.ai/api/mcp/auth_callback", unknown = "https://assistant.example/callback";
   const runtime = new Miniflare({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"2026-08-05",
     compatibilityFlags:["nodejs_compat","global_fetch_strictly_public"],
-    bindings:{PILOT_ORIGIN:origin,PILOT_CALLBACKS:[callback,claude,unknown].join(",")},kvNamespaces:["OAUTH_KV"],
+    bindings:{PILOT_ORIGIN:origin,PILOT_CALLBACKS:[callback,claude,unknown].join(",")},
     durableObjects:{ENROLLMENTS:{className:"HostedEnrollment",useSQLite:true}}});
   const fetch = (path,opts={}) => runtime.dispatchFetch(origin+path,{...opts,redirect:"manual"});
   try {
@@ -163,7 +163,7 @@ test("public hosted Worker: starts without an invite and names Claude in the Mac
     const {id} = await start.json();
     const pairPage = await (await fetch("/pair?to=claude")).text();
     assert.match(pairPage,/Opening Claude/);
-    assert.match(pairPage,/data-to="https:\/\/claude\.ai\/settings\/connectors"/);
+    assert.match(pairPage,/data-to="https:\/\/claude\.ai\/customize\/connectors\?modal=add-custom-connector&amp;connectorName=Tockpin&amp;connectorUrl=https%3A%2F%2Fpilot-tockpin\.test%2Fmcp"/);
     assert.doesNotMatch(pairPage,/<ol>|Copy link/);
     const browser = await fetch("/pair/browser",json({id,claim:browserClaim},null,{Origin:origin}));
     const browserCookie = browser.headers.getSetCookie()[0].split(";")[0];
@@ -173,7 +173,7 @@ test("public hosted Worker: starts without an invite and names Claude in the Mac
     const code_challenge=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(random()))).toString("base64url");
     const query = redirect => "?"+new URLSearchParams({client_id,redirect_uri:redirect,response_type:"code",scope:"timers:create timers:read",
       resource:origin+"/mcp",code_challenge,code_challenge_method:"S256",state:"claude-state"});
-    assert.equal((await fetch("/authorize"+query(unknown),{headers:{Cookie:browserCookie}})).status,403,
+    assert.equal((await fetch("/authorize"+query(unknown),{headers:{Cookie:browserCookie}})).status,400,
       "a callback outside the known assistants is refused even if configured");
     const page = await fetch("/authorize"+query(claude),{headers:{Cookie:browserCookie}});
     const html = await page.text();

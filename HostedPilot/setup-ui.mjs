@@ -49,7 +49,8 @@ export const setupScript = `(() => {
       }
     } catch {}
     finally { inFlight = false; }
-    if (!stopped) timer = setTimeout(poll, 1400);
+    // Most people approve within seconds, so ask often at first and less often later.
+    if (!stopped) timer = setTimeout(poll, Date.now() < deadline - 100000 ? 1400 : 3000);
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
   window.addEventListener("pageshow", poll);

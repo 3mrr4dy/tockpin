@@ -1,8 +1,13 @@
 import {DeviceRoom} from "../RemoteMCP/src/device-room.mjs";
 import {digest, equalDigest, randomSecret, validSecret} from "../RemoteMCP/src/pairing.mjs";
 import {hash, signedApproval, verify} from "./pairing.mjs";
+import {log} from "./log.mjs";
 
 const WAIT = 10 * 60_000, CONSENT = 120_000;
+// The assistant has 10 minutes to trade its code for a token. Look again shortly after.
+const FIRST_USE = 11 * 60_000;
+// OAuth records live in one stored value, so a change is one written row and nothing piles up.
+const RECORDS = "oauth", MAX_RECORDS = 12;
 const unavailable = () => new Response(null,{status:403});
 const validKey = key => typeof key === "string" && /^04[a-f0-9]{128}$/.test(key);
 const body = data => Response.json(data,{headers:{"Cache-Control":"no-store"}});
@@ -12,10 +17,6 @@ export class HostedEnrollment extends DeviceRoom {
     const path = new URL(req.url).pathname;
     const st = this.ctx.storage;
     if (path === "/device") return super.fetch(req);
-    if (path === "/grant-status") {
-      const row = await st.get("enrollment");
-      return new Response(null,{status:row?.phase === "linked" ? 204 : 401});
-    }
     if (path === "/command") {
       if ((await st.get("enrollment"))?.phase !== "linked") return unavailable();
       return super.fetch(req);
@@ -66,14 +67,6 @@ export class HostedEnrollment extends DeviceRoom {
           row.claimHash !== await hash(input.claim)) return unavailable();
       return body({ready:true});
     }
-    if (path === "/assistant-seen") {
-      return await st.transaction(async tx => {
-        const latest = await tx.get("enrollment");
-        if (latest?.phase !== "linked") return unavailable();
-        if (!latest.assistantConnected) await tx.put("enrollment",{...latest,assistantConnected:true});
-        return new Response(null,{status:204});
-      });
-    }
     if (path === "/state") {
       if (!validSecret(input.token) || !equalDigest(await digest(input.token),await st.get("device"))) return unavailable();
       return body({assistantConnected:row.phase === "linked" && row.assistantConnected === true});
@@ -86,8 +79,7 @@ export class HostedEnrollment extends DeviceRoom {
     }
     if (path === "/revoke") {
       if (!validSecret(input.token) || !equalDigest(await digest(input.token),await st.get("device"))) return unavailable();
-      await st.transaction(async tx => { await tx.delete("enrollment"); await tx.delete("device"); });
-      this.closeDevice("Connection removed");
+      await this.end("mac");
       return body({ok:true});
     }
     if (row.expiry <= Date.now()) return unavailable();
@@ -114,24 +106,86 @@ export class HostedEnrollment extends DeviceRoom {
         if (current?.phase !== row.phase || current.handleHash !== row.handleHash || current.expiry <= Date.now()) return false;
         if (current.phase === "approved") {
           await tx.put("enrollment",{phase:"linked"});
-          await tx.deleteAlarm();
-        } else {
-          await tx.delete("enrollment");
+          await tx.setAlarm(Date.now() + FIRST_USE);
         }
         return true;
       });
+      // Declined: the consent record is still needed to answer the assistant, so the alarm cleans up.
+      if (finished) log(row.phase === "approved" ? "linked" : "declined",{client:row.consent.client});
       return finished ? body({approved:row.phase === "approved",scopes:row.consent.scopes}) : unavailable();
     }
     return new Response(null,{status:404});
   }
 
+  // Storage for the OAuth library, reached only through OAuthStore.
+  async #records() {
+    const all = await this.ctx.storage.get(RECORDS) ?? {}, now = Date.now();
+    return Object.fromEntries(Object.entries(all).filter(([,r])=>r.expiresAt > now));
+  }
+
+  async oauthGet(key,request) {
+    const record = (await this.#records())[key];
+    if (!record) return null;
+    if (request && key.startsWith("token:")) await this.#assistantSeen();
+    return record.value;
+  }
+
+  async #assistantSeen() {
+    const row = await this.ctx.storage.get("enrollment");
+    if (row?.phase === "linked" && !row.assistantConnected) {
+      await this.ctx.storage.put("enrollment",{...row,assistantConnected:true});
+      log("assistant_connected");
+    }
+  }
+
+  async oauthPut(key,value,expiresAt,metadata) {
+    const row = await this.ctx.storage.get("enrollment");
+    // A consent belongs to an open request, a grant or token to an approved one.
+    const open = key.startsWith("transaction:") ? row?.expiry > Date.now() : row?.phase === "linked";
+    // Everything stored here has an end. A record without one is refused.
+    if (!open || !(expiresAt > Date.now())) return false;
+    const records = await this.#records();
+    records[key] = {value,metadata,expiresAt};
+    const tokens = Object.keys(records).filter(k=>!k.startsWith("grant:")).sort((a,b)=>records[a].expiresAt - records[b].expiresAt);
+    for (const old of tokens.slice(0,Math.max(0,tokens.length - MAX_RECORDS))) delete records[old];
+    await this.ctx.storage.put(RECORDS,records);
+    return true;
+  }
+
+  async oauthDelete(key) {
+    const records = await this.#records();
+    if (!records[key]) return;
+    delete records[key];
+    // Without a grant nothing can reach this Mac again: the assistant removed the connection.
+    if (key.startsWith("grant:") && !Object.keys(records).some(k=>k.startsWith("grant:"))) return this.end("assistant");
+    await this.ctx.storage.put(RECORDS,records);
+  }
+
+  async oauthList(prefix) {
+    return Object.entries(await this.#records()).filter(([name])=>name.startsWith(prefix))
+      .map(([name,r])=>({name,metadata:r.metadata,expiration:Math.floor(r.expiresAt / 1000)}));
+  }
+
+  /** Forget everything about this connection. An object with no storage costs nothing and stops existing. */
+  async end(by) {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.closeDevice("Connection removed");
+    log("connection_ended",{by});
+  }
+
+  /** Lets /health prove that connections can start, not only that the Worker answers. */
+  ping() { return true; }
+
   async alarm() {
-    await this.ctx.storage.transaction(async tx => {
-      const row = await tx.get("enrollment");
-      if (row && row.phase !== "linked" && row.expiry <= Date.now()) {
-        await tx.delete("enrollment");
-        await tx.delete("device");
-      }
-    });
+    const row = await this.ctx.storage.get("enrollment"), now = Date.now();
+    let until = row?.expiry ?? 0;
+    if (row?.phase === "linked") {
+      // A linked connection lasts as long as its grant, which every token refresh extends.
+      const grants = Object.entries(await this.#records()).filter(([name])=>name.startsWith("grant:"));
+      until = Math.max(0,...grants.map(([,r])=>r.expiresAt));
+    }
+    if (until > now) return this.ctx.storage.setAlarm(until);
+    return this.end(row?.phase === "linked" ? "unused" : "timeout");
   }
 }

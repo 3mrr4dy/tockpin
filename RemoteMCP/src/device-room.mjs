@@ -4,12 +4,16 @@ import { createCommand, DeviceRelay } from "./commands.mjs";
 import { digest, equalDigest, newPairing, permitsPairing, randomSecret, validSecret } from "./pairing.mjs";
 
 const DEVICE = "paired-device";
+// A Mac only ever answers. One that keeps sending anything else is broken, so close it and let it reconnect.
+const MAX_STRAYS = 20, STRAY_WINDOW_MS = 60_000;
 
 // This class is reachable only through a private Durable Object binding. The public
 // Worker must authorize the principal and derive their device room before forwarding.
 // Never use a device ID supplied by the caller to pick a namespace here.
 export class DeviceRoom extends DurableObject {
   relay = new DeviceRelay();
+  #strays = 0;
+  #strayUntil = 0;
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
@@ -91,8 +95,15 @@ export class DeviceRoom extends DurableObject {
   }
 
   webSocketMessage(socket, message) {
-    if (typeof message !== "string" || message.length > 24 * 1024) return;
-    try { this.relay.receive(socket, JSON.parse(message)); } catch {}
+    if (typeof message === "string" && message.length <= 24 * 1024) {
+      try { if (this.relay.receive(socket, JSON.parse(message))) return; } catch {}
+    }
+    const now = Date.now();
+    if (now > this.#strayUntil) { this.#strays = 0; this.#strayUntil = now + STRAY_WINDOW_MS; }
+    if (++this.#strays > MAX_STRAYS) {
+      this.relay.disconnected(socket);
+      try { socket.close(1008, "Unexpected messages"); } catch {}
+    }
   }
 
   webSocketClose(socket) { this.relay.disconnected(socket); }

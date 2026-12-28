@@ -9,13 +9,17 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "YOUR-HOSTED-DOMAIN", "custom_domain": true }],
-  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
+  // Only the service's own event lines, which hold no IDs, addresses or titles. Invocation logs would keep URLs and addresses.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "vars": {
     "PILOT_ORIGIN": "https://YOUR-HOSTED-DOMAIN",
     "PILOT_CALLBACKS": "https://chatgpt.com/connector_platform_oauth_redirect,https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
   },
-  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "NEW-PRODUCTION-KV-ID" }],
   "durable_objects": { "bindings": [{ "name": "ENROLLMENTS", "class_name": "HostedEnrollment" }] },
   "migrations": [{ "tag": "pilot-v1", "new_sqlite_classes": ["HostedEnrollment"] }],
-  "ratelimits": [{ "name": "PAIR_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }]
+  // PAIR_LIMITER: new connections per network. CALL_LIMITER: tool calls per connection.
+  "ratelimits": [
+    { "name": "PAIR_LIMITER", "namespace_id": "1001", "simple": { "limit": 6, "period": 60 } },
+    { "name": "CALL_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+  ]
 }
