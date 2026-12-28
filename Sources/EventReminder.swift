@@ -87,9 +87,9 @@ struct EventReminder: Codable, Identifiable, Equatable {
     func conditionsText(calendar: Calendar, locale: Locale) -> String? {
         let time = [days.map { Self.text(for: $0, calendar: calendar, locale: locale) }, hours?.text(locale: locale)]
             .compactMap { $0 }.joined(separator: " ")
-        let away = minAway.map { "fter \(Self.length($0)) away" }
-        if time.isEmpty { return away.map { "A" + $0 } }
-        return time + (away.map { ", a" + $0 } ?? "")
+        guard let minAway else { return time.isEmpty ? nil : time }
+        let away = "\(Self.length(minAway)) away"
+        return time.isEmpty ? "After \(away)" : "\(time), after \(away)"
     }
     /// The days that aren't the weekend, which isn't the same everywhere.
     static func weekdays(calendar: Calendar = .current, locale: Locale = .current) -> Set<Int> {
@@ -102,7 +102,7 @@ struct EventReminder: Codable, Identifiable, Equatable {
     private static func text(for days: Set<Int>, calendar: Calendar, locale: Locale) -> String {
         var calendar = calendar
         calendar.locale = locale
-        let week = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }, weekdays = weekdays(calendar: calendar, locale: locale)
+        let week = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }, weekdays = Self.weekdays(calendar: calendar, locale: locale)
         if days == weekdays { return "Weekdays" }
         if days == Set(week).subtracting(weekdays) { return "Weekends" }
         func names(_ days: [Int]) -> String { days.map { calendar.shortWeekdaySymbols[$0 - 1] }.joined(separator: ", ") }
@@ -152,7 +152,7 @@ struct EventReminder: Codable, Identifiable, Equatable {
 
     /// Whether an event at this time, after this long away, may start it.
     func mayStart(at now: Date, away: TimeInterval? = nil, calendar: Calendar = .current) -> Bool {
-        let day = day(of: now, calendar)
+        let day = self.day(of: now, calendar)
         if let hours, !hours.contains(now, calendar) { return false }
         if let days, !days.contains(calendar.component(.weekday, from: day)) { return false }
         switch trigger {
