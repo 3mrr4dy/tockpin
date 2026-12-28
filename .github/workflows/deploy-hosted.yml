@@ -1,9 +1,9 @@
 name: Deploy hosted service
 
+# The service is closed for now, so nothing deploys it by itself: only a person who starts this
+# workflow. To reopen it, set "workers_dev" to true in HostedPilot/wrangler.jsonc and run this.
+# While it is closed, the health check below fails by design.
 on:
-  push:
-    branches: [main, feat/hosted-connect]
-    paths: ["HostedPilot/**", "RemoteMCP/**", ".github/workflows/deploy-hosted.yml"]
   workflow_dispatch:
 
 permissions:
