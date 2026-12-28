@@ -2,10 +2,12 @@ import Foundation
 import Network
 
 func runConnectTests() throws {
+    var failures = 0
     func check(_ condition: Bool, _ name: String) {
-        guard condition else { fatalError("FAIL: " + name) }
-        print("PASS: " + name)
+        if !condition { failures += 1 }
+        print((condition ? "PASS: " : "FAIL: ") + name)
     }
+    defer { fflush(stdout); precondition(failures == 0, "\(failures) connection checks failed") }
     func link(_ events: AssistantLink.Event...) -> AssistantLink {
         events.reduce(into: AssistantLink()) { $0.handle($1) }
     }
@@ -54,6 +56,29 @@ func runConnectTests() throws {
     check(backoff.next(1) == longest[0], "a steady connection starts the waits over")
 
     try MainActor.assumeIsolated { try runRelayTests(check) }
+    try runKeychainTests(check)
+}
+
+/// An item that another program saved stands in for one that an older, differently signed build saved.
+private func runKeychainTests(_ check: (Bool, String) -> Void) throws {
+    let service = "com.amrrady.tockpin.tests", account = UUID().uuidString
+    let other = Process()
+    other.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+    other.arguments = ["add-generic-password", "-s", service, "-a", account, "-w", "older build"]
+    try other.run()
+    other.waitUntilExit()
+    guard other.terminationStatus == 0 else { return print("SKIP: this Mac has no login keychain to test with") }
+    defer { _ = SavedSecret.delete(service: service, account: account) }
+    final class Outcome: @unchecked Sendable { var refused = false }
+    let outcome = Outcome(), answered = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        do { _ = try SavedSecret.read(service: service, account: account, interactive: false) } catch { outcome.refused = true }
+        answered.signal()
+    }
+    check(answered.wait(timeout: .now() + 10) == .success && outcome.refused, "another build's saved key is refused without a dialog")
+    let own = Data("this build".utf8)
+    try SavedSecret.replace(own, service: service, account: account)
+    check(try SavedSecret.read(service: service, account: account, interactive: false) == own, "a restored key is readable at the next launch")
 }
 
 /// Runs the relay against a server on this machine, since the refusal code comes from URLSession's failed handshake.
@@ -100,4 +125,19 @@ func runConnectTests() throws {
         receive()
     }
     check(events(idle, for: 5, until: nil) == [.opened], "an idle connection outlives the request timeout")
+
+    var connections = 0
+    let contested = try serve(sockets) { connection in
+        connections += 1
+        func receive() { connection.receiveMessage { _, _, _, error in if error == nil { receive() } } }
+        receive()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            let close = NWProtocolWebSocket.Metadata(opcode: .close)
+            close.closeCode = .protocolCode(.normalClosure)
+            connection.send(content: Data("Device reconnected".utf8),
+                            contentContext: .init(identifier: "close", metadata: [close]), completion: .idempotent)
+        }
+    }
+    _ = events(contested, for: 7, until: nil)
+    check(connections == 1, "a Mac whose place was taken doesn't fight for it")
 }
