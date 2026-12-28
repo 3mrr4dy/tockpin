@@ -96,8 +96,9 @@ jobs:
       - name: Create or refresh the draft
         run: |
           notes=".github/release-notes/$TAG.md"
-          flags=(--title "Tockpin $TAG" --notes-file "$notes")
-          [ "$GITHUB_REF_NAME" = main ] || flags+=(--prerelease)
+          # Always say which: an edit keeps the old mark, and a prerelease never reaches releases/latest or the app's update check.
+          [ "$GITHUB_REF_NAME" = main ] && prerelease=false || prerelease=true
+          flags=(--title "Tockpin $TAG" --notes-file "$notes" --prerelease=$prerelease)
           if state=$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null); then
             [ "$state" = true ] || { echo "::error::$TAG is already published. Bump the version."; exit 1; }
             for old in $(gh release view "$TAG" --json assets -q '.assets[].name'); do gh release delete-asset "$TAG" "$old" --yes; done
