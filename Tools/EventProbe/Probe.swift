@@ -25,7 +25,8 @@ if CommandLine.arguments.contains("--lock") {
     print("SACLockScreenImmediate -> \(unsafeBitCast(sym, to: Lock.self)())"); exit(0)
 }
 
-let path = "/tmp/event-probe.log"
+let tracksPolicy = CommandLine.arguments.contains("--policy")
+let path = tracksPolicy ? "/tmp/event-probe-policy.log" : "/tmp/event-probe.log"
 // Appending, because run.sh writes its marks to the same file.
 let file = FileHandle(fileDescriptor: open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644))
 let clock = DateFormatter(); clock.dateFormat = "HH:mm:ss.SSS"
@@ -62,9 +63,9 @@ final class Probe: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) { _ in log("distributed \(name) \(session())") }
         }
         watch = ws.observe(\.runningApplications, options: [.old, .new]) { _, c in
-            for a in c.newValue ?? [] where c.kind == .insertion { log("KVO runningApplications + \(describe(a))"); self.policies.append(self.track(a)) }
+            for a in c.newValue ?? [] where c.kind == .insertion { log("KVO runningApplications + \(describe(a))"); if tracksPolicy { self.policies.append(self.track(a)) } }
         }
-        policies = ws.runningApplications.map(track)
+        if tracksPolicy { policies = ws.runningApplications.map(track) }
         // The lock key can change with no notification.
         var last = session()
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
