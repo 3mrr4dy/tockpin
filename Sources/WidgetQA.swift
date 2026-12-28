@@ -90,6 +90,15 @@ extension Desktop {
 
     func checkWidget(_ check: (Bool, String) -> Void) {
         func spin(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
+        /// Runs the app until `done`, however slow the machine is, and fails if it never happens.
+        func wait(_ done: () -> Bool) -> Bool {
+            let end = ProcessInfo.processInfo.systemUptime + 5
+            while !done() {
+                guard ProcessInfo.processInfo.systemUptime < end else { return false }
+                spin(0.01)
+            }
+            return true
+        }
         for row in s.timeline.active { s.finish(row) }
         s.mode = .reminder
         for minutes in 1...7 { s.create("Overflow \(minutes)", due: Date().addingTimeInterval(Double(minutes) * 60)) }
@@ -119,34 +128,41 @@ extension Desktop {
             spin(0.6)
             check(s.timeline.history.first?.id == first?.id && s.timeline.history.first?.cancelled == true,
                   "a reminder can be stopped from its menu with the keyboard")
-            check(timerMenuWindow == nil, "the menu closes once it has stopped the timer")
+            check(wait { timerMenuWindow == nil }, "the menu closes once it has stopped the timer")
             checkKeyboard("after its menu stops a timer")
         } else { check(false, "Command-1 opens the first timer's menu") }
 
         for row in s.timeline.active { s.finish(row) }
-        toggleFromWidgetShortcut()
-        spin(0.4)
         func type(_ text: String) {
             guard let editor = fieldEditor else { return }
             editor.insertText(text, replacementRange: editor.selectedRange())
             spin(0.1)
         }
-        check(fieldEditor?.selectedRange() == NSRange(location: 0, length: 1), "the shortcut selects the minutes, ready to type over")
+        toggleFromWidgetShortcut()
+        _ = wait { fieldEditor != nil }
+        type("1"); type("5")
+        check(wait { s.draftTime == "15" && fieldEditor?.string == "15" }, "digits typed as the field opens are all kept")
+        setComposer(false)
+        setWidget(false)
+        spin(0.3)
+        toggleFromWidgetShortcut()
+        spin(0.4)
+        check(wait { fieldEditor?.selectedRange() == NSRange(location: 0, length: 1) }, "the shortcut selects the minutes, ready to type over")
         type("٢"); type("٥")
-        check(s.draftTime == "25" && fieldEditor?.string == "25", "Arabic digits are read as the time")
+        check(wait { s.draftTime == "25" && fieldEditor?.string == "25" }, "Arabic digits are read as the time")
         type("x")
-        check(s.draftTime == "25" && fieldEditor?.string == "25", "a letter that can't be part of a time is not shown")
+        check(wait { s.draftTime == "25" && fieldEditor?.string == "25" }, "a letter that can't be part of a time is not shown")
         press("\t", code: 48, in: widget)
         spin(0.2)
         type("اتصل"); type(" Sara")
-        check(s.draftTitle == "اتصل Sara" && fieldEditor?.string == s.draftTitle, "Tab reaches the title, and typing Arabic keeps the caret")
+        check(wait { s.draftTitle == "اتصل Sara" && fieldEditor?.string == s.draftTitle }, "Tab reaches the title, and typing Arabic keeps the caret")
         type("\nغدا")
-        check(s.draftTitle == "اتصل Sara غدا" && fieldEditor?.string == s.draftTitle, "pasted lines join into one")
+        check(wait { s.draftTitle == "اتصل Sara غدا" && fieldEditor?.string == s.draftTitle }, "pasted lines join into one")
         s.draftTime = "0"
         spin(0.1)
         press("\r", code: 36, in: widget)
         spin(0.4)
-        check(s.invalidTime && fieldEditor?.string == "0" && fieldEditor?.selectedRange().length == 1,
+        check(wait { s.invalidTime && fieldEditor?.string == "0" && fieldEditor?.selectedRange().length == 1 },
               "a time that can't be used is selected for correcting")
         type("25")
         press("\r", code: 36, in: widget)
@@ -155,10 +171,10 @@ extension Desktop {
         hadKeyboard = widget.isKeyWindow
         press("1", code: 18, .command, in: widget)
         spin(0.6)
-        check(timerMenuWindow != nil, "Command-1 opens the menu of the timer just started")
+        check(wait { timerMenuWindow != nil }, "Command-1 opens the menu of the timer just started")
         if let menu = timerMenuWindow { press("\u{1B}", code: 53, in: menu) }
         spin(0.6)
-        check(timerMenuWindow == nil, "Escape closes the menu")
+        check(wait { timerMenuWindow == nil }, "Escape closes the menu")
         checkKeyboard("after Escape closes its menu")
         s.mode = .reminder
 

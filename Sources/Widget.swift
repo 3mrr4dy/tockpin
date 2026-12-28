@@ -36,6 +36,8 @@ final class ComposerUI: ObservableObject {
     @Published var closeHovered = false
     /// Why the last attempt to start a timer failed.
     @Published var failure: String?
+    /// The field last typed in, until its focus moves on.
+    weak var typedField: AnyObject?
 }
 
 /// The whole tray: the add button, the running timers and the entry pill, with a hint below.
@@ -110,7 +112,11 @@ struct Composer: View {
             focus = suggested.map { $0 == .title ? .label : .time }
         }
         .onChange(of: focus) { _, newFocus in
-            if newFocus == .time { app.highlightDurationEditor { focus == .time } }
+            if newFocus == .time { selectTime() } else { ui.typedField = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSText.didChangeNotification)) { change in
+            guard let editor = change.object as? NSTextView, editor === app.widget.firstResponder else { return }
+            ui.typedField = editor.delegate
         }
         .onChange(of: s.composerOpen) { _, open in
             if !open { focus = nil; ui.failure = nil }
@@ -214,6 +220,15 @@ struct Composer: View {
             }
     }
 
+    /// On a busy Mac this arrives after the first digit, and selecting that would let the next one replace it.
+    private func selectTime() {
+        app.highlightDurationEditor {
+            guard focus == .time else { return false }
+            let field = (app.widget.firstResponder as? NSTextView)?.delegate
+            return field == nil || field !== ui.typedField
+        }
+    }
+
     private func submit() {
         let timing = Due.resolve(s.draftTime.isEmpty ? "1" : s.draftTime)
         guard let deadline = timing.date else {
@@ -223,7 +238,8 @@ struct Composer: View {
             if s.composerEditing {
                 // The time is what needs fixing, so select it.
                 focus = .time
-                app.highlightDurationEditor { focus == .time }
+                ui.typedField = nil
+                selectTime()
             }
             return
         }
