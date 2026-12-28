@@ -2,11 +2,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-var stressTrace: [String] = []
-func stressNote(_ text: @autoclosure () -> String) {
-    stressTrace.append("\(Int(ProcessInfo.processInfo.systemUptime * 1000) % 1_000_000) \(text())")
-}
-
 /// Widget scenes and checks for the visual fixture and the UI smoke run in DesktopQA.swift.
 extension Desktop {
     private func press(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) {
@@ -93,76 +88,7 @@ extension Desktop {
         }
     }
 
-    private func stressTyping() {
-        func spin(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
-        /// The real event loop, so posted keys are handled as a person's are.
-        func pump(_ seconds: Double) {
-            let end = Date().addingTimeInterval(seconds)
-            while Date() < end {
-                if let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
-            }
-        }
-        func state() -> String {
-            "draft \(s.draftTime) title \(s.draftTitle) editor \(fieldEditor?.string ?? "nil") sel \(fieldEditor.map { "\($0.selectedRange())" } ?? "-")"
-        }
-        var busy = 0.0
-        let slow = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { _, _ in
-            if busy > 0 { usleep(UInt32(Double.random(in: 0...busy) * 1_000_000)) }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), slow, .commonModes)
-        for (name, settle, gap, load, posted) in [("as the check", 0.4, 0.1, 0.0, false), ("as the check, slow", 0.4, 0.1, 0.15, false),
-                                                  ("at once", 0.0, 0.1, 0.0, false), ("at once, slow", 0.0, 0.1, 0.06, false),
-                                                  ("keys", 0.0, 0.08, 0.0, true), ("keys, slow", 0.0, 0.08, 0.06, true),
-                                                  ("keys 0.2 s in, slow", 0.2, 0.08, 0.12, true)] {
-            var wrong = 0, noEditor = 0
-            let runs = 25
-            for run in 0..<runs {
-                for row in s.timeline.active { s.finish(row) }
-                setComposer(false); setWidget(false)
-                busy = 0
-                spin(0.25)
-                stressTrace = []
-                busy = load
-                toggleFromWidgetShortcut()
-                stressNote("opened \(state())")
-                let end = Date().addingTimeInterval(2)
-                while fieldEditor == nil && Date() < end { spin(0.001) }
-                if fieldEditor == nil { noEditor += 1; continue }
-                stressNote("editor there \(state())")
-                if settle > 0 { spin(settle) }
-                for (latin, arabic, code) in [("2", "٢", UInt16(19)), ("5", "٥", 23)] {
-                    stressNote("before \(latin) \(state())")
-                    if posted {
-                        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                        windowNumber: widget.windowNumber, context: nil, characters: latin,
-                                                        charactersIgnoringModifiers: latin, isARepeat: false, keyCode: code) { NSApp.postEvent(event, atStart: false) }
-                        pump(gap)
-                    } else if let editor = fieldEditor {
-                        editor.insertText(arabic, replacementRange: editor.selectedRange())
-                        spin(gap)
-                    }
-                    stressNote("after \(latin) \(state())")
-                }
-                let early = s.draftTime == "25" && fieldEditor?.string == "25"
-                busy = 0
-                spin(0.6)
-                stressNote("settled \(state())")
-                let right = s.draftTime == "25" && fieldEditor?.string == "25"
-                if !right { wrong += 1 }
-                if !right || !early || run == 0 {
-                    print("STRESS \(name) #\(run) \(right ? (early ? "right" : "right only later") : "WRONG")")
-                    for line in stressTrace { print("STRESS   \(line)") }
-                }
-            }
-            print("STRESS SUMMARY \(name): \(wrong) wrong of \(runs), \(noEditor) without an editor")
-        }
-        CFRunLoopRemoveObserver(CFRunLoopGetMain(), slow, .commonModes)
-        setComposer(false); setWidget(false)
-        spin(0.3)
-    }
-
     func checkWidget(_ check: (Bool, String) -> Void) {
-        stressTyping()
         func spin(_ seconds: Double) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
         for row in s.timeline.active { s.finish(row) }
         s.mode = .reminder

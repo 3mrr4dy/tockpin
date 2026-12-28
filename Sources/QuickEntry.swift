@@ -215,7 +215,6 @@ struct QuickEntry: View {
     /// SwiftUI keeps showing what was typed when the binding stores something else.
     private func correctEditor(_ field: Composer.Focus, showing typed: String) {
         DispatchQueue.main.async {
-            stressNote("correct \(typed), focus \(String(describing: focus.wrappedValue)), editor \((app.widget.firstResponder as? NSTextView)?.string ?? "nil")")
             let text = field == .time ? s.draftTime : s.draftTitle
             guard focus.wrappedValue == field, let editor = app.widget.firstResponder as? NSTextView,
                   !editor.hasMarkedText(), editor.string == typed else { return }
