@@ -123,9 +123,9 @@ import UniformTypeIdentifiers
 @MainActor final class EventsUI: ObservableObject {
     @Published var draft: EventDraft?
     @Published var deleting: EventReminder?
-    /// A screenshot scene opens the page with this sheet.
-    static var fixture: EventDraft?
-    init() { draft = Self.fixture }
+    /// A screenshot scene opens the page with one of these.
+    static var fixture: (draft: EventDraft?, deleting: EventReminder?)
+    init() { (draft, deleting) = Self.fixture }
 }
 
 private let loginNote = "Tockpin has to launch at login for this."
@@ -161,7 +161,8 @@ struct EventSettings: View {
         .sheet(item: $ui.draft) { draft in
             EventEditor(draft: draft, reminders: reminders, s: s, launchAtLogin: launchAtLogin, loginError: loginError)
         }
-        .alert("Delete “\(ui.deleting?.title ?? "")”?", isPresented: Binding(get: { ui.deleting != nil }, set: { if !$0 { ui.deleting = nil } }),
+        .alert("Delete “\(Self.short(ui.deleting?.title ?? ""))”?",
+               isPresented: Binding(get: { ui.deleting != nil }, set: { if !$0 { ui.deleting = nil } }),
                presenting: ui.deleting) { row in
             Button("Delete", role: .destructive) { reminders.delete(row.id) }
             Button("Cancel", role: .cancel) {}
@@ -173,24 +174,27 @@ struct EventSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in s.checkLaunchAtLogin() }
     }
 
+    private static func short(_ title: String) -> String { title.count > 60 ? title.prefix(59) + "…" : title }
+
     private func reminder(_ row: EventReminder) -> some View {
         let detail = [row.triggerText, row.timingText, row.frequencyText].joined(separator: "  ·  ")
         return HStack(spacing: 12) {
             Button { ui.draft = EventDraft(row) } label: {
                 HStack(spacing: 12) {
-                    EventIcon(trigger: row.trigger).frame(width: 24)
+                    EventIcon(trigger: row.trigger).frame(width: 24).opacity(row.isOn ? 1 : 0.55)
                     VStack(alignment: .leading, spacing: 4) {
                         TimerTitle(row.title).fontWeight(.medium).lineLimit(1)
+                            .foregroundStyle(row.isOn ? .primary : .secondary)
                         Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                }.opacity(row.isOn ? 1 : 0.55).contentShape(Rectangle())
+                }.contentShape(Rectangle())
             }.buttonStyle(.plain).help(detail)
              .accessibilityLabel("\(row.title), \(detail)").accessibilityHint("Edits this reminder")
             Menu {
                 Button("Edit…") { ui.draft = EventDraft(row) }
                 Button("Delete…", role: .destructive) { ui.deleting = row }
             } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle()) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).fixedSize()
                 .accessibilityLabel("Options for \(row.title)")
             SettingsSwitch(row.title, Binding(get: { row.isOn }, set: { on in
                 var changed = row
