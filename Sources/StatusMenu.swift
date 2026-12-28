@@ -5,6 +5,14 @@ extension Desktop {
     func statusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        if let error = s.error {
+            let item = menu.addItem(withTitle: MenuContent.shortened(error, to: 90), action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            item.toolTip = error
+            menu.addItem(.separator())
+        }
+        addMissedReminders(to: menu)
+        addTimers(to: menu)
         menu.addItem(withTitle: "Open Widget", action: #selector(menuEntry), keyEquivalent: "").target = self
         menu.addItem(withTitle: "History", action: #selector(menuHistory), keyEquivalent: "h").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",").target = self
@@ -21,8 +29,41 @@ extension Desktop {
         return menu
     }
 
+    private func addMissedReminders(to menu: NSMenu) {
+        guard !missed.rows.isEmpty else { return }
+        menu.addItem(.sectionHeader(title: "Missed"))
+        for row in missed.rows.prefix(MenuContent.limit) {
+            menu.addItem(withTitle: MenuContent.missed(row), action: #selector(menuHistory), keyEquivalent: "").target = self
+        }
+        let hidden = missed.rows.count - MenuContent.limit
+        if hidden > 0 {
+            menu.addItem(withTitle: "\(hidden) more in History…", action: #selector(menuHistory), keyEquivalent: "").target = self
+        }
+        menu.addItem(.separator())
+    }
+
+    private func addTimers(to menu: NSMenu) {
+        let rows = MenuContent.timers(s.timeline.active)
+        guard !rows.isEmpty else { return }
+        menu.addItem(.sectionHeader(title: "Timers"))
+        for row in rows {
+            let item = menu.addItem(withTitle: MenuContent.timer(row, now: Date()), action: nil, keyEquivalent: "")
+            let actions = NSMenu()
+            for minutes in [5, 10] {
+                actions.addItem(withTitle: "+\(minutes) min", action: #selector(menuAddTime), keyEquivalent: "").tag = minutes
+            }
+            actions.addItem(.separator())
+            actions.addItem(withTitle: row.kind == .task ? "Done" : "Close", action: #selector(menuFinishTimer), keyEquivalent: "")
+            actions.addItem(withTitle: "Cancel", action: #selector(menuCancelTimer), keyEquivalent: "")
+            for action in actions.items { action.target = self; action.representedObject = row.id }
+            item.submenu = actions
+        }
+        menu.addItem(.separator())
+    }
+
     func showStatusMenu() {
         bar.menu = statusMenu()
+        missed.clear()
         defer { bar.menu = nil }
         bar.button?.performClick(nil)
     }
@@ -31,6 +72,13 @@ extension Desktop {
         guard let row = s.timeline.lastCancellableReminder else { return }
         s.finish(row, cancel: true)
     }
+    /// The timer may have ended while the menu was open.
+    private func timer(for item: NSMenuItem) -> Entry? {
+        s.timeline.active.first { $0.id == item.representedObject as? UUID }
+    }
+    @objc private func menuAddTime(_ item: NSMenuItem) { if let row = timer(for: item) { s.extend(row, by: item.tag) } }
+    @objc private func menuFinishTimer(_ item: NSMenuItem) { if let row = timer(for: item) { s.finish(row) } }
+    @objc private func menuCancelTimer(_ item: NSMenuItem) { if let row = timer(for: item) { s.finish(row, cancel: true) } }
     @objc private func menuToggle() { setWidgetPinned(!s.pinWidget) }
     @objc private func menuEntry() { showComposer() }
     @objc private func menuHistory() { history() }

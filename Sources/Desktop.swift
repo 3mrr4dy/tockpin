@@ -36,6 +36,7 @@ final class KeyPanel: NSPanel {
     private var activity: NSObjectProtocol?
     private var knownDueDates: [UUID: Date] = [:]
     private var trayHadEntries = false
+    var missed = MissedReminders()
     /// Task alerts that closed by themselves, with the deadline they were for.
     private var dismissedAlerts: [UUID: Date] = [:]
 
@@ -247,6 +248,7 @@ final class KeyPanel: NSPanel {
     // MARK: Windows
 
     func history() {
+        missed.clear()
         s.showHistory = true
         appWindows.showHistory()
     }
@@ -340,6 +342,7 @@ final class KeyPanel: NSPanel {
         case .reminder:
             // Retire the local alert without marking a linked Apple reminder
             // complete when the user never acknowledged it.
+            missed.add(row)
             s.finish(row, mirrorToReminders: false)
         case .task:
             // Hiding the alert is not an explicit user confirmation of work done.

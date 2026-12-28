@@ -48,6 +48,12 @@ extension Desktop {
             }
             history()
             s.showHistory = scene == "history"
+        case "menu":
+            s.error = SystemNotifications.DeliveryError.alertsDisabled.localizedDescription
+            missed.add(Entry(title: "Take the bread out of the oven", kind: .reminder, dueAt: Date().addingTimeInterval(-540)))
+            s.create("Call the landlord", due: Date().addingTimeInterval(245), kind: .reminder)
+            s.create("Review the draft", due: Date().addingTimeInterval(1500), kind: .task)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.showStatusMenu() }
         case "settings":
             s.settingsTab = argument("settings-tab").flatMap { Int($0) } ?? 0
             settings()
@@ -486,6 +492,7 @@ extension Desktop {
         } else { check(false, "first queued fixture") }
         setWidgetPinned(false)
         for prior in s.timeline.active { s.finish(prior) }
+        runAlertSmoke { check($0, $1) }
         s.mode = .reminder
         s.create("Last reminder lifecycle", due: Date().addingTimeInterval(120))
         if let row = s.widgetRings.first {

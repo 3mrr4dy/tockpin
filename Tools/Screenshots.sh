@@ -12,7 +12,7 @@ shoot() {
   screencapture -x "$out/$name.png" || echo "::warning::Couldn't capture $name"
   kill $pid 2>/dev/null; wait $pid 2>/dev/null
 }
-for scene in widget composer drag editor invalid alert alert-task history upcoming welcome; do shoot "$scene" --scene=$scene; done
+for scene in widget composer drag editor invalid alert alert-task history upcoming welcome menu; do shoot "$scene" --scene=$scene; done
 for scene in widget history; do shoot "$scene-dark" --scene=$scene --dark; done
 tabs=(general widget notifications focus assistants shortcuts about)
 for i in {1..$#tabs}; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
