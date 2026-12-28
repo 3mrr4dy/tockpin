@@ -16,8 +16,9 @@ func runUpdatesTests() throws {
 
     let running = AppVersion("0.4.0")!
     let releasePage = "https://github.com/3mrr4dy/tockpin/releases/tag/v0.5.0"
-    func answer(_ status: Int = 200, tag: String = "v0.5.0", page: String = releasePage, extra: String = "") -> UpdateResult {
-        UpdateResult(status: status, body: Data(#"{"tag_name":"\#(tag)","html_url":"\#(page)","name":"Tockpin"\#(extra)}"#.utf8), running: running)
+    func answer(_ status: Int = 200, tag: String = "v0.5.0", page: String? = nil, extra: String = "") -> UpdateResult {
+        let page = page ?? "https://github.com/3mrr4dy/tockpin/releases/tag/" + tag
+        return UpdateResult(status: status, body: Data(#"{"tag_name":"\#(tag)","html_url":"\#(page)","name":"Tockpin"\#(extra)}"#.utf8), running: running)
     }
     check(answer() == .available(AppRelease(tag: "0.5.0", page: releasePage)!) && answer().message == "Tockpin 0.5.0 is available.",
           "a newer release is offered with its page")
