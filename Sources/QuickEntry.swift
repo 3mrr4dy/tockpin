@@ -219,8 +219,8 @@ struct QuickEntry: View {
             guard focus.wrappedValue == field, let editor = app.widget.firstResponder as? NSTextView,
                   !editor.hasMarkedText(), editor.string == typed else { return }
             if field == .label {
-                let side: NSTextAlignment = EntryText.readsRightToLeft(text) ? .right : .left
-                if editor.alignment != side { editor.alignment = side }
+                let rightToLeft = EntryText.readsRightToLeft(text)
+                if rightToLeft != (editor.alignment == .right) { editor.alignment = rightToLeft ? .right : .left }
             }
             guard editor.string != text else { return }
             let afterCaret = (editor.string as NSString).length - NSMaxRange(editor.selectedRange())

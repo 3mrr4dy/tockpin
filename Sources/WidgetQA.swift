@@ -142,9 +142,16 @@ extension Desktop {
         check(s.draftTitle == "اتصل Sara" && fieldEditor?.string == s.draftTitle, "Tab reaches the title, and typing Arabic keeps the caret")
         type("\nغدا")
         check(s.draftTitle == "اتصل Sara غدا" && fieldEditor?.string == s.draftTitle, "pasted lines join into one")
+        s.draftTime = "0"
+        spin(0.1)
+        press("\r", code: 36, in: widget)
+        spin(0.4)
+        check(s.invalidTime && fieldEditor?.string == "0" && fieldEditor?.selectedRange().length == 1,
+              "a time that can't be used is selected for correcting")
+        type("25")
         press("\r", code: 36, in: widget)
         spin(0.5)
-        check(s.timeline.active.first?.title == "اتصل Sara غدا", "Return in the title starts the timer")
+        check(s.timeline.active.first?.title == "اتصل Sara غدا", "Return starts the timer once the time is corrected")
         hadKeyboard = widget.isKeyWindow
         press("1", code: 18, .command, in: widget)
         spin(0.6)

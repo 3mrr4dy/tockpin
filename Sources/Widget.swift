@@ -220,6 +220,11 @@ struct Composer: View {
             s.elapsedClockTime = timing == .elapsed
             s.invalidTime = true
             announceHint()
+            if s.composerEditing {
+                // The time is what needs fixing, so select it.
+                focus = .time
+                app.highlightDurationEditor { focus == .time }
+            }
             return
         }
         app.startTimer(s.draftTitle, due: deadline, transition: transition)
