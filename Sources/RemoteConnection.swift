@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Security
 
 private struct PairedServer: Codable {
     let origin: URL
@@ -8,7 +7,7 @@ private struct PairedServer: Codable {
 }
 
 enum ServerLink {
-    case notConnected, connecting, connected, reconnecting, offline, removed, pairingFailed, keychainLeft
+    case notConnected, connecting, connected, reconnecting, offline, takenOver, removed, pairingFailed, keychainLocked, keychainLeft
 
     var label: String {
         switch self {
@@ -17,8 +16,10 @@ enum ServerLink {
         case .connected: "Connected to server"
         case .reconnecting: "Can’t reach your server. Trying again…"
         case .offline: "This Mac is offline. It reconnects by itself."
+        case .takenOver: "Another copy of Tockpin is using this connection. Quit it, then try again here."
         case .removed: "Your server no longer accepts this Mac. Disconnect, then connect again."
         case .pairingFailed: "Couldn’t connect. Make a new link or check the server address."
+        case .keychainLocked: "Your saved connection needs permission. macOS asks again after an update."
         case .keychainLeft: "Keychain didn’t delete the saved key. Try Disconnect again, or remove this Mac on your server."
         }
     }
@@ -31,7 +32,9 @@ enum ServerLink {
     @Published private(set) var pairingError: String?
 
     private static let service = "com.amrrady.tockpin.remote-mcp"
-    private static let account = "paired-server"
+    /// Names the current Keychain entry: missing before the first one with a name of its own, empty after Disconnect.
+    private static let accountPreference = "SelfHostedKeychainAccount"
+    private var account: String { UserDefaults.standard.string(forKey: Self.accountPreference) ?? "paired-server" }
     private let session = URLSession.withoutRedirects()
     private let relay = RelaySocket()
     private var apply: ((RemoteReminderCommand) -> RemoteReminderReply)?
@@ -67,36 +70,29 @@ enum ServerLink {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    private var key: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: Self.service, kSecAttrAccount as String: Self.account]
-    }
-
-    private func storedServer() -> PairedServer? {
-        var q = key
-        q[kSecReturnData as String] = true
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
-              let stored = try? JSONDecoder().decode(PairedServer.self, from: data),
-              Self.serverOrigin(stored.origin.absoluteString) != nil, Self.isSecret(stored.token) else { return nil }
-        return stored
-    }
-
     private func store(_ server: PairedServer) throws {
-        let bytes = try JSONEncoder().encode(server)
-        let values = [kSecValueData as String: bytes]
-        var result = SecItemUpdate(key as CFDictionary, values as CFDictionary)
-        if result == errSecItemNotFound {
-            var item = key
-            item[kSecValueData as String] = bytes
-            result = SecItemAdd(item as CFDictionary, nil)
-        }
-        guard result == errSecSuccess else { throw URLError(.cannotCreateFile) }
+        let old = account, new = "server." + UUID().uuidString
+        try SavedSecret.add(JSONEncoder().encode(server), service: Self.service, account: new)
+        UserDefaults.standard.set(new, forKey: Self.accountPreference)
+        if !old.isEmpty { _ = SavedSecret.delete(service: Self.service, account: old) }
     }
 
     func start(_ apply: @escaping (RemoteReminderCommand) -> RemoteReminderReply) {
         self.apply = apply
-        if let server = storedServer() { connect(server) }
+        restore(interactive: false)
+    }
+
+    /// At launch this never waits for a Keychain dialog, which would hold up every timer until it's answered.
+    func restore(interactive: Bool) {
+        guard !busy, origin == nil, !account.isEmpty else { return }
+        do {
+            guard let data = try SavedSecret.read(service: Self.service, account: account, interactive: interactive),
+                  let stored = try? JSONDecoder().decode(PairedServer.self, from: data),
+                  Self.serverOrigin(stored.origin.absoluteString) != nil, Self.isSecret(stored.token)
+            else { status = .notConnected; return }
+            if interactive { try? store(stored) }
+            connect(stored)
+        } catch { status = .keychainLocked }
     }
 
     func stop() { relay.stop() }
@@ -105,8 +101,8 @@ enum ServerLink {
 
     func disconnect() {
         stop()
-        let result = SecItemDelete(key as CFDictionary)
-        guard result == errSecSuccess || result == errSecItemNotFound else { status = .keychainLeft; return }
+        guard SavedSecret.delete(service: Self.service, account: account) else { status = .keychainLeft; return }
+        UserDefaults.standard.set("", forKey: Self.accountPreference)
         origin = nil
         status = .notConnected
     }
@@ -154,14 +150,18 @@ enum ServerLink {
               let rawOrigin = query.first(where: { $0.name == "server" })?.value,
               let server = Self.serverOrigin(rawOrigin),
               let code = query.first(where: { $0.name == "code" })?.value, Self.isSecret(code) else { return }
+        var accepted = false
+        busy = true // A page can open this link again while the question is on screen.
+        defer { if !accepted { busy = false } }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Pair Tockpin with this server?"
-        alert.informativeText = "\(server.absoluteString) can ask this Mac to create reminders and list active timers. Only pair an installation you control."
+        alert.informativeText = "\(server.absoluteString) can start and cancel reminders on this Mac and see active timers. Only pair an installation you control."
+            + (origin.map { "\n\nThis replaces your connection to \($0.host ?? $0.absoluteString)." } ?? "")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Pair")
         guard alert.runModal() == .alertSecondButtonReturn else { return }
-        busy = true
+        accepted = true
         Task { [weak self] in
             guard let self else { return }
             defer { self.busy = false }
@@ -178,7 +178,11 @@ enum ServerLink {
                 try self.store(paired)
                 self.connect(paired)
             } catch {
-                self.status = .pairingFailed
+                if self.origin == nil { self.status = .pairingFailed }
+                let failed = NSAlert()
+                failed.messageText = "Couldn’t pair with this server"
+                failed.informativeText = "The link may have expired. Make a new one on your server’s setup page, then try again."
+                failed.runModal()
             }
         }
     }
@@ -197,6 +201,7 @@ enum ServerLink {
             case .opened: self?.status = .connected
             case .answering: break
             case .waiting(let online): self?.status = online ? .reconnecting : .offline
+            case .takenOver: self?.status = .takenOver
             case .rejected: self?.status = .removed
             }
         }

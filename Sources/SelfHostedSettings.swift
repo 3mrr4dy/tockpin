@@ -54,6 +54,9 @@ struct SelfHostedSettings: View {
                     }
                 }
                 Spacer()
+                if connection.status == .keychainLocked {
+                    Button("Restore Connection") { connection.restore(interactive: true) }
+                }
                 if connection.origin == nil && !form.showSetup {
                     Button("Connect to My Server…") { form.showSetup = true }
                         .buttonStyle(.bordered)
@@ -69,7 +72,7 @@ struct SelfHostedSettings: View {
                         NSPasteboard.general.clearContents()
                         form.copiedEndpoint = NSPasteboard.general.setString(endpoint.absoluteString, forType: .string)
                     }
-                    if connection.status == .reconnecting {
+                    if connection.status == .reconnecting || connection.status == .takenOver {
                         Button("Try Now") { connection.retryNow() }
                     }
                     Button("Disconnect") { connection.disconnect() }
@@ -124,14 +127,19 @@ struct SelfHostedSettings: View {
         guard status == errSecSuccess else { return }
         let key = bytes.map { String(format: "%02x", Int($0)) }.joined()
         form.setupKey = key
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(key, forType: .string)
-        form.copiedKey = true
+        // Keep the key off this person's other devices and out of clipboard histories.
+        NSPasteboard.general.prepareForNewContents(with: .currentHostOnly)
+        form.copiedKey = NSPasteboard.general.setString(key, forType: .string)
+        NSPasteboard.general.setString("", forType: .init("org.nspasteboard.ConcealedType"))
     }
 
     private func pair() {
         guard let address, let key, !connection.busy else { return }
-        Task { if await connection.pair(address, with: key) { form.setupKey = "" } }
+        Task {
+            guard await connection.pair(address, with: key) else { return }
+            form.setupKey = ""
+            if NSPasteboard.general.string(forType: .string) == key { NSPasteboard.general.clearContents() }
+        }
     }
 }
 

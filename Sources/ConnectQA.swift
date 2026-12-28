@@ -35,7 +35,7 @@ extension Desktop {
         case "assistant-paired":
             links([approved, approved + [.notSeen], approved + [.seen], approved + [.gaveUp],
                    approved + [.lost(online: true)], approved + [.lost(online: false)],
-                   approved + [.disconnect], approved + [.disconnect, .disconnectFailed], approved + [.seen, .rejected]])
+                   approved + [.seen, .takenOver], approved + [.disconnect], approved + [.disconnect, .disconnectFailed], approved + [.seen, .rejected]])
         default: return false
         }
         return true

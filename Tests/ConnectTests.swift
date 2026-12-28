@@ -2,10 +2,13 @@ import Foundation
 import Network
 
 func runConnectTests() throws {
+    var failures = 0
     func check(_ condition: Bool, _ name: String) {
-        guard condition else { fatalError("FAIL: " + name) }
-        print("PASS: " + name)
+        if !condition { failures += 1 }
+        print((condition ? "PASS: " : "FAIL: ") + name)
+        fflush(stdout)
     }
+    defer { fflush(stdout); precondition(failures == 0, "\(failures) connection checks failed") }
     func link(_ events: AssistantLink.Event...) -> AssistantLink {
         events.reduce(into: AssistantLink()) { $0.handle($1) }
     }
@@ -29,6 +32,16 @@ func runConnectTests() throws {
     check(approvedLink(.opened, .seen, .rejected, .lost(online: true), .opened, .seen).phase == .removed,
           "a removed link stays removed until the person acts")
     check(approvedLink(.opened, .seen, .rejected, .begin("ChatGPT")).phase == .preparing, "a removed link can be connected again")
+    check(approvedLink(.opened, .seen, .takenOver).actions == [.retryNow, .disconnect] &&
+          approvedLink(.opened, .seen, .takenOver, .opened).phase == .connected, "a place taken by another copy waits for the person")
+    check(ShortcutKeys.problem(command: true, control: false, option: false, shift: false) != nil &&
+          ShortcutKeys.problem(command: false, control: false, option: true, shift: true) != nil &&
+          ShortcutKeys.problem(command: true, control: false, option: false, shift: true) == nil &&
+          ShortcutKeys.problem(command: false, control: true, option: false, shift: false) == nil,
+          "a shortcut can't take a key or a plain Command combination from other apps")
+    check(ShortcutKeys.name(code: 96, typed: "\u{F708}") == "F5" && ShortcutKeys.name(code: 8, typed: "c") == "C" &&
+          ShortcutKeys.name(code: 114, typed: "\u{F746}") == "Key 114" && ShortcutKeys.name(code: 10, typed: "") == "Key 10",
+          "every recorded key has a readable name")
     check(approvedLink(.lost(online: false), .disconnect, .lost(online: false), .disconnectFailed, .lost(online: false)).phase == .disconnectFailed,
           "the choice to remove an unreachable link stays on screen")
     check(approvedLink(.disconnect, .disconnectFailed, .unlinked(.leftOnServer)).phase == .problem(.leftOnServer),
@@ -54,6 +67,33 @@ func runConnectTests() throws {
     check(backoff.next(1) == longest[0], "a steady connection starts the waits over")
 
     try MainActor.assumeIsolated { try runRelayTests(check) }
+    try runKeychainTests(check)
+}
+
+/// An item that another program saved stands in for one that an older, differently signed build saved.
+private func runKeychainTests(_ check: (Bool, String) -> Void) throws {
+    let service = "com.amrrady.tockpin.tests", account = UUID().uuidString
+    let other = Process()
+    other.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+    other.arguments = ["add-generic-password", "-s", service, "-a", account, "-w", "older build"]
+    try other.run()
+    other.waitUntilExit()
+    guard other.terminationStatus == 0 else { return print("SKIP: this Mac has no login keychain to test with") }
+    // On its own thread, because a Keychain dialog would wait for an answer that never comes here.
+    final class Outcome: @unchecked Sendable { var refused = false, restored = false, deleted = false }
+    let outcome = Outcome(), answered = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        do { _ = try SavedSecret.read(service: service, account: account, interactive: false) } catch { outcome.refused = true }
+        let own = Data("this build".utf8)
+        try? SavedSecret.add(own, service: service, account: account + ".own")
+        outcome.restored = (try? SavedSecret.read(service: service, account: account + ".own", interactive: false)) == own
+        outcome.deleted = SavedSecret.delete(service: service, account: account + ".own")
+        _ = SavedSecret.delete(service: service, account: account)
+        answered.signal()
+    }
+    let finished = answered.wait(timeout: .now() + 20) == .success
+    check(finished && outcome.refused, "another build's saved key is refused without a dialog")
+    check(finished && outcome.restored && outcome.deleted, "this build's own key is read and deleted without a dialog")
 }
 
 /// Runs the relay against a server on this machine, since the refusal code comes from URLSession's failed handshake.
@@ -100,4 +140,19 @@ func runConnectTests() throws {
         receive()
     }
     check(events(idle, for: 5, until: nil) == [.opened], "an idle connection outlives the request timeout")
+
+    var connections = 0
+    let contested = try serve(sockets) { connection in
+        connections += 1
+        func receive() { connection.receiveMessage { _, _, _, error in if error == nil { receive() } } }
+        receive()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            let close = NWProtocolWebSocket.Metadata(opcode: .close)
+            close.closeCode = .protocolCode(.normalClosure)
+            connection.send(content: Data("Device reconnected".utf8),
+                            contentContext: .init(identifier: "close", metadata: [close]), completion: .idempotent)
+        }
+    }
+    let contest = events(contested, for: 7, until: nil)
+    check(connections == 1 && contest == [.opened, .takenOver], "a Mac whose place was taken doesn't fight for it")
 }

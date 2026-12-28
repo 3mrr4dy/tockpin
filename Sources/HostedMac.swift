@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import CryptoKit
-import LocalAuthentication
 import Security
 
 // The hosted service is the default way to connect an assistant. A release names it with the
@@ -101,31 +100,11 @@ private func hostedSecret() throws -> String {
         if next != link { link = next }
     }
 
-    private func keychain(_ account: String) -> [String:Any] {
-        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.amrrady.tockpin.hosted-pilot",kSecAttrAccount as String:account]
-    }
-
-    private func retrieve(_ account: String, interactive: Bool) throws -> Data? {
-        var query = keychain(account)
-        let context = LAContext()
-        context.interactionNotAllowed = !interactive
-        query[kSecUseAuthenticationContext as String] = context
-        query[kSecReturnData as String] = true
-        var item: CFTypeRef?
-        let result = SecItemCopyMatching(query as CFDictionary,&item)
-        if result == errSecItemNotFound { return nil }
-        guard result == errSecSuccess, let data = item as? Data else { throw URLError(.userAuthenticationRequired) }
-        return data
-    }
+    private static let service = "com.amrrady.tockpin.hosted-pilot"
 
     private func saveNew(_ saved: Saved) throws -> String {
-        let account = "pairing." + saved.id
-        var item = keychain(account)
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        item[kSecUseAuthenticationContext as String] = context
-        item[kSecValueData as String] = try JSONEncoder().encode(saved)
-        guard SecItemAdd(item as CFDictionary,nil) == errSecSuccess else { throw URLError(.cannotCreateFile) }
+        let account = "pairing." + UUID().uuidString
+        try SavedSecret.add(JSONEncoder().encode(saved), service:Self.service, account:account)
         UserDefaults.standard.set(account, forKey:Self.accountPreference)
         UserDefaults.standard.set(true, forKey:Self.skipLegacyPreference)
         return account
@@ -137,15 +116,7 @@ private func hostedSecret() throws -> String {
             UserDefaults.standard.removeObject(forKey:Self.accountPreference)
             UserDefaults.standard.set(true,forKey:Self.skipLegacyPreference)
         }
-        return storedAccount.map { delete($0) } ?? true
-    }
-
-    private func delete(_ account: String) -> Bool {
-        var query = keychain(account)
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        query[kSecUseAuthenticationContext as String] = context
-        return [errSecSuccess,errSecItemNotFound].contains(SecItemDelete(query as CFDictionary))
+        return storedAccount.map { SavedSecret.delete(service:Self.service, account:$0) } ?? true
     }
 
     func start(apply: @escaping (RemoteReminderCommand) -> RemoteReminderReply) {
@@ -159,10 +130,15 @@ private func hostedSecret() throws -> String {
         guard let account = prefs.string(forKey:Self.accountPreference) ??
             (prefs.bool(forKey:Self.skipLegacyPreference) ? nil : "pairing") else { return }
         do {
-            guard let bytes = try retrieve(account,interactive:interactive) else { return move(.ended) }
+            guard let bytes = try SavedSecret.read(service:Self.service,account:account,interactive:interactive) else { return move(.ended) }
             let saved = try JSONDecoder().decode(Saved.self,from:bytes)
             guard saved.origin == config.origin, saved.id.matchesHostedHex, saved.token.matchesHostedHex else { return }
             storedAccount = account
+            // "Allow" covers one read by this build. An entry of its own stays readable at the next launch.
+            if interactive, let own = try? saveNew(saved) {
+                _ = SavedSecret.delete(service:Self.service,account:account)
+                storedAccount = own
+            }
             connect(saved,fresh:false)
         } catch {
             storedAccount = account
@@ -254,7 +230,7 @@ private func hostedSecret() throws -> String {
             let saved = Saved(origin:config.origin,id:request.id,token:token,client:consent.client)
             let replaced = storedAccount
             storedAccount = try? saveNew(saved)
-            if storedAccount != nil, let replaced { _ = delete(replaced) }
+            if storedAccount != nil, let replaced { _ = SavedSecret.delete(service:Self.service, account:replaced) }
             attempt = nil
             pending = nil
             connect(saved,fresh:true)
@@ -325,6 +301,9 @@ private func hostedSecret() throws -> String {
             case .waiting(let online):
                 self.handshake?.cancel()
                 self.move(.lost(online: online))
+            case .takenOver:
+                self.handshake?.cancel()
+                self.move(.takenOver)
             case .rejected: self.rejected()
             }
         }

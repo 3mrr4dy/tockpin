@@ -46,10 +46,13 @@ struct AppRelease: Equatable {
     let version: AppVersion
     let page: URL
 
-    /// The page opens in the browser on a click, so only this project's own release pages are accepted.
+    /// The page opens in the browser on a click, so only this project's page for this very version is accepted.
+    /// Comparing whole path parts keeps out "..", which a browser would follow to another project.
     init?(tag: String, page: String) {
         guard let version = AppVersion(tag), let url = URL(string: page), url.scheme == "https", url.host == "github.com",
-              url.user == nil, url.port == nil, url.path.lowercased().hasPrefix("/3mrr4dy/tockpin/releases/") else { return nil }
+              url.user == nil, url.port == nil, url.query == nil, url.fragment == nil,
+              url.pathComponents.dropLast().map({ $0.lowercased() }) == ["/", "3mrr4dy", "tockpin", "releases", "tag"],
+              AppVersion(url.lastPathComponent) == version else { return nil }
         self.version = version
         self.page = url
     }

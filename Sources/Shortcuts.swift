@@ -32,7 +32,7 @@ struct GlobalShortcut: Codable, Equatable {
             guard r == noErr else { return r }
             let owner = Unmanaged<ShortcutCenter>.fromOpaque(ref).takeUnretainedValue()
             let id = Int(key.id)
-            Task { @MainActor in owner.pressed(id) }
+            Task { @MainActor in owner.hotkeyPressed(id) }
             return noErr
         }, 1, &spec, ptr, &handler)
         guard status == noErr else { s.error = "Global shortcuts could not be registered."; return }
@@ -44,6 +44,13 @@ struct GlobalShortcut: Codable, Equatable {
             if let ref = hotkey(binding(id), id: id) { hotkeys[id] = ref }
             else { s.shortcutNote = "A shortcut is already in use. Choose a different combination." }
         }
+    }
+
+    /// Tockpin's own shortcuts never reach the recorder as key presses, so the recording ends here instead.
+    private func hotkeyPressed(_ id: Int) {
+        guard let recording = s.recordingShortcut else { return pressed(id) }
+        stopRecording()
+        if recording != id { s.shortcutNote = "That shortcut is already assigned in Tockpin." }
     }
 
     func unregister() {
@@ -107,29 +114,28 @@ struct GlobalShortcut: Codable, Equatable {
             let handled = MainActor.assumeIsolated {
                 guard let self, self.s.recordingShortcut == id, event.window === window else { return false }
                 if event.keyCode == UInt16(kVK_Escape) { self.stopRecording(); return true }
-                guard let binding = Self.binding(from: event) else {
-                    self.s.shortcutNote = "Use Command or Control. Add Option or Shift if you like."
+                let flags = event.modifierFlags
+                if let problem = ShortcutKeys.problem(command: flags.contains(.command), control: flags.contains(.control),
+                                                      option: flags.contains(.option), shift: flags.contains(.shift)) {
+                    self.s.shortcutNote = problem
                     return true
                 }
                 self.stopRecording()
-                self.replace(binding, id: id)
+                self.replace(Self.binding(from: event), id: id)
                 return true
             }
             return handled ? nil : event
         }
     }
 
-    private static func binding(from event: NSEvent) -> GlobalShortcut? {
+    private static func binding(from event: NSEvent) -> GlobalShortcut {
         let flags = event.modifierFlags
-        guard flags.contains(.command) || flags.contains(.control) else { return nil }
         let parts: [(NSEvent.ModifierFlags, Int, String)] = [(.control, controlKey, "⌃"), (.option, optionKey, "⌥"),
             (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")]
         var mask: UInt32 = 0
         var label = ""
         for (flag, value, symbol) in parts where flags.contains(flag) { mask |= UInt32(value); label += symbol }
-        let names = [kVK_Space: "Space", kVK_Delete: "⌫", kVK_Return: "↩", kVK_Tab: "⇥",
-                     kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓"]
-        let key = names[Int(event.keyCode)] ?? (event.charactersIgnoringModifiers?.uppercased() ?? "")
-        return GlobalShortcut(code: UInt32(event.keyCode), flags: mask, label: label + (key.isEmpty ? "Key \(event.keyCode)" : key))
+        let key = ShortcutKeys.name(code: Int(event.keyCode), typed: event.characters(byApplyingModifiers: []) ?? "")
+        return GlobalShortcut(code: UInt32(event.keyCode), flags: mask, label: label + key)
     }
 }
