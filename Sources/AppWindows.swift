@@ -20,7 +20,8 @@ import SwiftUI
     var settings: NSWindow? { all[Self.settingsID] }
 
     @discardableResult
-    private func window<V: View>(_ title: String, size: NSSize, view: V, present: Bool = true) -> NSWindow {
+    @discardableResult
+    func window<V: View>(_ title: String, size: NSSize, view: V, present: Bool = true) -> NSWindow {
         let w: NSWindow
         if let previous = all[title] { w = previous }
         else {

@@ -6,7 +6,7 @@ extension Desktop {
         func links(_ histories: [[AssistantLink.Event]]) {
             let links = histories.map { $0.reduce(into: AssistantLink()) { $0.handle($1) } }
             let half = (links.count + 1) / 2
-            window("Assistant states", size: NSSize(width: 994, height: 640), view: HStack(alignment: .top, spacing: 10) {
+            appWindows.window("Assistant states", size: NSSize(width: 994, height: 640), view: HStack(alignment: .top, spacing: 10) {
                 ForEach([0..<half, half..<links.count], id: \.self) { column in
                     VStack(spacing: 8) {
                         ForEach(column, id: \.self) { HostedCard(link: links[$0], hosted: self.hostedMac) }
@@ -18,7 +18,7 @@ extension Desktop {
                                                .linked("Claude", fresh: true, saved: true)]
         switch scene {
         case "welcome-1", "welcome-2", "welcome-3":
-            window("Welcome to Tockpin", size: NSSize(width: 560, height: 390),
+            appWindows.window("Welcome to Tockpin", size: NSSize(width: 560, height: 390),
                    view: WelcomeView(s: s, app: self, step: Int(scene.suffix(1)) ?? 0))
         case "settings-banner":
             s.fullScreen = false
