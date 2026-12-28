@@ -284,5 +284,6 @@ import CoreGraphics
         try runStoreTests()
         try runWidgetTests()
         try runConnectTests()
+        try runUpdatesTests()
     }
 }
