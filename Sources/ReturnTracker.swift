@@ -133,6 +133,8 @@ struct ReturnTracker {
 
     private mutating func lookForBreak(_ presence: Presence, at now: TimeInterval) {
         guard waiting.isEmpty else { return }
+        // A touch ends the break, whatever is playing.
+        if let touchAfter, presence.idle < now - touchAfter { return }
         if isWatching(presence) { lastThere = now; gone = nil; touchAfter = nil }
         guard let shortestBreak, gone == nil else { return }
         let last = max(lastThere, now - presence.idle)
