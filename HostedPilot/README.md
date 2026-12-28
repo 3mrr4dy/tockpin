@@ -47,7 +47,7 @@ On the paid plan ($5 a month) the same use costs about $8 a month for 10,000 dai
 3. Deploy with `npx wrangler deploy -c HostedPilot/wrangler.jsonc` from the repository root, after checking that Wrangler points at the intended Cloudflare account.
 4. Put the same origin in the app's `Info.plist` under `TockpinHostedOrigin`, then build the app.
 
-`.github/workflows/deploy-hosted.yml` does this for the live service on every push to `main` or `feat/hosted-connect` that touches the service.
+`.github/workflows/deploy-hosted.yml` does this for the live service, only when someone starts it. The live service is closed for now: `workers_dev` is `false` in `wrangler.jsonc`. To reopen it, set that to `true` and start the workflow.
 
 `PILOT_INVITE` is optional. Leave it unset for public use. Set it as a Worker secret to limit the service to builds that carry the matching invite in `HostedPilotConfig.plist`.
 
