@@ -16,12 +16,12 @@ shoot() {
 for scene in widget timers timer-menu composer drag editor invalid late save-failed alert alert-task history upcoming welcome menu missed missed-list missed-before; do shoot "$scene" --scene=$scene; done
 for scene in entry-arabic entry-arabic-title entry-arabic-card entry-arabic-menu; do shoot "$scene" --scene=$scene -AppleLanguages "(ar)" -AppleLocale ar_EG; done
 for scene in entry-long entry-contrast entry-frosted; do shoot "$scene" --scene=$scene; done
-for scene in events-empty events-list events-add-app events-add-startup events-add-invalid events-delete; do shoot "$scene" --scene=$scene; done
+for scene in events-empty events-list events-missing events-delete events-add-app events-add-startup events-add-invalid events-more-app events-more-break events-when; do shoot "$scene" --scene=$scene; done
 # The app list holds what is running.
 open -gj -a Calculator; open -gj -a TextEdit; sleep 2
 shoot events-apps --scene=events-apps
 killall Calculator TextEdit
-for scene in widget history missed-list events-list events-add-startup; do shoot "$scene-dark" --scene=$scene --dark; done
+for scene in widget history missed-list events-list events-more-app; do shoot "$scene-dark" --scene=$scene --dark; done
 for scene in welcome-1 welcome-2 welcome-3 settings-banner settings-error assistant-asking assistant-paired; do shoot "$scene" --scene=$scene; done
 tabs=(general widget notifications focus assistants shortcuts about)
 for i in 1 2 3 4 6 7; do shoot "settings-$tabs[$i]" --settings-tab=$((i - 1)); done
