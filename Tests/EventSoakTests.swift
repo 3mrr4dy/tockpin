@@ -3,7 +3,7 @@ import Foundation
 /// Plays long random stretches of somebody's days against the real return, reminder and timer rules, with a
 /// virtual clock. What the person should notice is worked out here from what truly happened to the Mac, never
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
-func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...3000) } }
+func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 3001...8000) } }
 
 @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) {
     let zone = NSTimeZone.default, began = Date()
@@ -21,7 +21,7 @@ func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds:
             let plan = shortened(plan, failing: kind), life = Life(plan, telling: true)
             life.replay()
             print("  Shortest sequence from seed \(plan.seed):")
-            life.story.forEach { print("    \($0)") }
+            life.story.suffix(60).forEach { print("    \($0)") }
             print("    => \(life.failure?.text ?? "it no longer fails")")
         }
     }
@@ -165,11 +165,12 @@ private struct Plan {
         /// `usesDay`: its alert was seen. `.may` where that isn't decided, as for one cancelled by hand.
         var last: (at: Double, day: Int, usesDay: Need)?
         var days = Set<Int>()
+        var editedAt = -Double.infinity
     }
     struct Running {
         var title: String, due: Double, owner: UUID?, startedAt: Double
         var isDue = false, dueSince = 0.0, automatic = false
-        var presentedAt: Double?, hiddenAt: Double?, seenAt: Double?
+        var presentedAt: Double?, hiddenAt: Double?, seenAt: Double?, snoozes = 0
     }
     struct Awaited { let event: MacEvent; var must: Bool, deadline: Double }
     struct Queued { let at: Double, order: Int, launch: Int?, run: () -> Void }
@@ -193,7 +194,7 @@ private struct Plan {
     // The Mac
     private var on = true, asleep = false, displayOn = true, locked = false, otherUser = false
     private var darkSince: Double?, darkFor = 0.0, slept = false, lockedByPerson = Need.no, usedByOther = false, darkness = 0
-    private var openApps = Set<Int>(), quitAt: [Int: Double] = [:], openedAt: [Int: Double] = [:], loginApps = Set<Int>()
+    private var openApps = Set<Int>(), quitAt: [Int: (at: Double, uptime: Double, launch: Int)] = [:], openedAt: [Int: Double] = [:], loginApps = Set<Int>()
     private var boot = 1, bootSeen = 1
     private var wokeAt = -Double.infinity
 
@@ -455,7 +456,7 @@ private struct Plan {
             reminders.save(row, at: date)
             if act == .frequency, mine[index].last?.usesDay == .must { mine[index].last?.usesDay = .may }
         }
-        mine[index].row = row
+        mine[index].row = row; mine[index].editedAt = clock
     }
     /// The timer of a reminder that was turned off or deleted goes with it, unless its alert is already up.
     private func stopped(_ timer: (key: UUID, value: Running)?, index: Int) {
@@ -542,12 +543,13 @@ private struct Plan {
     private func openApp(_ app: Int, late: Double) {
         openApps.insert(app); openedAt[app] = clock
         guard running else { return }
-        let gone = clock - (quitAt[app] ?? -.infinity)
-        if gone >= 8 { expect(.openedApp(id: "app.\(app)"), must: gone >= 15, within: 6) }
+        // Back within about 10 s it relaunched itself, unless Tockpin wasn't there to see it quit.
+        let quit = quitAt[app], gone = quit.map { uptime - $0.uptime } ?? .infinity
+        if gone >= 8 || clock - quit!.at >= 8 || quit!.launch != launch { expect(.openedApp(id: "app.\(app)"), must: gone >= 15, within: 6) }
         appsChanged(late: late)
     }
     private func quitApp(_ app: Int, late: Double) {
-        openApps.remove(app); quitAt[app] = clock
+        openApps.remove(app); quitAt[app] = (clock, uptime, launch)
         // Closed before anybody could look: either is right.
         for i in awaited.indices where awaited[i].event == .openedApp(id: "app.\(app)") { awaited[i].must = false }
         appsChanged(late: late)
@@ -845,7 +847,8 @@ private struct Plan {
     private func react(_ id: UUID) {
         confirmSeen()
         guard let timer = timers[id] else { return fail("alert of an ended timer", "an alert is still up after its timer ended") }
-        if habit == .snooze {
+        if habit == .snooze && timer.snoozes < 2 {
+            timers[id]!.snoozes += 1
             tell("  snoozes \(timer.title) for 5 min")
             timers[id]!.due = wall + 300; timers[id]!.isDue = false; timers[id]!.seenAt = nil; timers[id]!.presentedAt = nil
             changeTimers { $0.extend(id, seconds: 300, now: self.date) }
@@ -894,7 +897,8 @@ private struct Plan {
             if abs(late) > 0.01 { return fail("wrong delay", "\(describe(row)) is due \(length(abs(late))) too \(late > 0 ? "late" : "early")") }
             if let before, let timer = timers[before] {
                 if timeline.running.contains(where: { $0.id == before }) { return fail("old timer left", "the earlier timer of \(row.title) still runs beside the new one") }
-                if !event.isApp { checkFlash(timer) }
+                // Changed on this very return, or past midnight since: nobody could know this event would start it.
+                if !event.isApp && mine[i].editedAt < thereSince && self.day(of: thereSince + offset) == self.day(of: wall) { checkFlash(timer) }
                 end(before)
             }
             let day = self.day(of: wall)
