@@ -84,18 +84,18 @@ struct Timeline {
         unsavedHistory.append(row)
     }
     /// Starts a timer for an event on the Mac, in place of the one its last event left.
-    mutating func startAutomatic(_ title: String, _ kind: Kind, due: Date, replacing last: UUID?, now: Date) -> Entry {
+    /// `takesSyncID`: along with the Apple reminder linked to that one.
+    mutating func startAutomatic(_ title: String, _ kind: Kind, due: Date, replacing last: UUID?, takesSyncID: Bool = false, now: Date) -> Entry {
         var row = add(title, kind, due: due, now: now)
         row.automatic = true
+        if takesSyncID, let last, let link = entry(last)?.reminderID {
+            setSyncID(last, nil)
+            row.reminderID = link
+        }
         running[running.count - 1] = row
         if let last, running.contains(where: { $0.id == last }) { finish(last, cancelled: true, now: now) }
         reconcile(at: now)
         return row
-    }
-    /// Hands the Apple reminder linked to one timer to another.
-    mutating func moveSyncID(from old: UUID, to new: UUID) {
-        guard let link = entry(old)?.reminderID else { return }
-        setSyncID(old, nil); setSyncID(new, link)
     }
     /// Starts an ended reminder again. An Apple reminder linked to it moves along.
     mutating func remindAgain(_ row: Entry, seconds: Double, now: Date = Date()) -> Entry {

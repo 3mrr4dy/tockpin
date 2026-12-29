@@ -95,7 +95,7 @@ import Foundation
     }
 
     /// Whether its event would start a timer now. A last one that still counts down is left alone. One that came
-    /// due unanswered makes way, and if nobody has seen its alert yet, it doesn't use up the day either.
+    /// due unanswered makes way, and if nobody saw its alert, it doesn't use up the day either.
     func starts(_ row: EventReminder, at now: Date) -> Bool {
         guard row.isOn else { return false }
         guard let last = row.lastTimer.flatMap(timer) else { return row.mayStart(at: now) }

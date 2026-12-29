@@ -14,6 +14,14 @@ import AppKit
     private var menuOpen = false
     private var shown: Entry?
     private var previewClock: Timer?
+    /// Waits for a pause in the typing before an alert that interrupts takes the keyboard.
+    private var pause: Timer?
+    private static let quiet = 2.0
+    var takesKeyboard: Bool
+    /// Seconds since the last key was pressed in any app. Needs no permission.
+    var sinceKeyPress: () -> TimeInterval = { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) }
+    /// The alert of this timer is in front of somebody.
+    var onSeen: (UUID) -> Void = { _ in }
     /// The countdown ended with no answer.
     var onTimeout: (Entry) -> Void = { _ in }
     var onPreviewDismissed: () -> Void = {}
@@ -23,6 +31,7 @@ import AppKit
     init(state: TimerState, testing: Bool) {
         s = state
         self.testing = testing
+        takesKeyboard = !testing
     }
 
     var isShowing: Bool { displayed != nil || previewing }
@@ -31,7 +40,9 @@ import AppKit
         displayed = row.id
         shown = row
         menuOpen = false
+        let isNew = panels.isEmpty
         present(row, animated: animated)
+        if isNew || pause != nil { takeKeyboard(afterPause: row.interrupts) }
         startCountdown()
         scheduleClose(row)
     }
@@ -53,7 +64,26 @@ import AppKit
         scheduleClose(row)
     }
 
+    /// An alert that comes the moment an app opens must not swallow what is being typed there, or be closed by a
+    /// Return meant for it. It takes the keyboard once nobody has typed for a while, so it can still be answered from there.
+    private func takeKeyboard(afterPause: Bool) {
+        pause?.invalidate(); pause = nil
+        guard takesKeyboard else { return }
+        guard afterPause else { panels.first?.makeKey(); return }
+        let shownAt = ProcessInfo.processInfo.systemUptime
+        let clock = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.away.isEmpty, !self.menuOpen, ProcessInfo.processInfo.systemUptime - shownAt >= Self.quiet,
+                      self.sinceKeyPress() >= Self.quiet else { return }
+                self.takeKeyboard(afterPause: false)
+            }
+        }
+        pause = clock
+        RunLoop.main.add(clock, forMode: .common)
+    }
+
     private func startCountdown() {
+        if away.isEmpty && !panels.isEmpty, let displayed { onSeen(displayed) }
         // Without a panel (no display connected) or a viewer there is nothing to count down.
         let counts = s.autoClose && away.isEmpty && !panels.isEmpty
         s.alertClock = AlertCountdown(deadline: counts ? Date().addingTimeInterval(AlertCountdown.duration) : nil)
@@ -74,6 +104,7 @@ import AppKit
         previewing = true
         present(Entry(title: "This is a test notification from Tockpin", kind: .reminder, dueAt: Date(), alerted: true),
                 animated: animated)
+        takeKeyboard(afterPause: false)
         startCountdown()
         let clock = Timer(timeInterval: s.autoClose ? AlertCountdown.duration : 12, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.onPreviewDismissed() }
@@ -95,6 +126,7 @@ import AppKit
 
     func clear(animated: Bool = false) {
         closing?.cancel(); closing = nil
+        pause?.invalidate(); pause = nil
         let retiring = panels
         retiring.forEach { ($0.contentView as? AlertSurface)?.cancelReveal() }
         panels.removeAll()
@@ -145,6 +177,5 @@ import AppKit
             p.orderFrontRegardless(); panels.append(p)
             surface.begin(animated: animated)
         }
-        if !testing { panels.first?.makeKey() }
     }
 }
