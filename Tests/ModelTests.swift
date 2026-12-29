@@ -290,5 +290,6 @@ import CoreGraphics
         try runUpdatesTests()
         try runEventTests()
         try runReturnTests()
+        try runEventSoakTests()
     }
 }
