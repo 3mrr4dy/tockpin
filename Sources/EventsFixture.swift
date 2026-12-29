@@ -49,13 +49,7 @@ extension Desktop {
             draft.when = .startsUp
             EventsUI.shared.draft = draft
             type("راجع رسايل العملاء", after: 1.2)
-            later(1.5) {
-                draft.waits = true
-                let sheet = NSApp.keyWindow, start = Date()
-                for step in 0...24 {
-                    later(Double(step) / 60) { fputs("SHEET \(Int(Date().timeIntervalSince(start) * 1000)) ms \(sheet?.frame ?? .zero)\n", stderr) }
-                }
-            }
+            later(1.5) { draft.waits = true }
             for (i, key) in ["٤", "٥", "x"].enumerated() { type(key, after: 2 + 0.2 * Double(i)) }
         case "events-add-wake":
             draft.when = .wakes
