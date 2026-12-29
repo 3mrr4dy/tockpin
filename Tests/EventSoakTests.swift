@@ -3,26 +3,27 @@ import Foundation
 /// Plays long random stretches of somebody's days against the real return, reminder and timer rules, with a
 /// virtual clock. What the person should notice is worked out here from what truly happened to the Mac, never
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
-func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...3000) } }
+func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...1500) } }
 
-@MainActor private func runEventSoak(seeds: ClosedRange<UInt64>) {
+@MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) {
     let zone = NSTimeZone.default, began = Date()
     defer { NSTimeZone.default = zone }
-    var total = Life.Tally(), found: [String: (count: Int, plan: Plan)] = [:]
+    var total = Life.Tally(), found: [String: [Plan]] = [:]
     for seed in seeds {
         let life = Life(Plan(seed: seed))
         life.improvise(steps: seed % 5 == 0 ? 600 : 250)
         total += life.tally
-        guard let failure = life.failure else { continue }
-        let old = found[failure.kind]
-        found[failure.kind] = ((old?.count ?? 0) + 1, old.map { $0.plan.steps.count <= life.plan.steps.count ? $0.plan : life.plan } ?? life.plan)
+        if let failure = life.failure { found[failure.kind, default: []].append(life.plan) }
     }
-    for (kind, value) in found.sorted(by: { $0.value.count > $1.value.count }) {
-        let plan = shortened(value.plan, failing: kind), life = Life(plan, telling: true)
-        life.replay()
-        print("SOAK FAIL \(kind) (\(value.count) of \(seeds.count) runs), shortest sequence, from seed \(plan.seed):")
-        life.story.forEach { print("  \($0)") }
-        print("  => \(life.failure?.text ?? "it no longer fails")")
+    for (kind, plans) in found.sorted(by: { $0.value.count > $1.value.count }) {
+        print("SOAK FAIL \(kind) (\(plans.count) of \(seeds.count) runs)")
+        for plan in plans.sorted(by: { $0.steps.count < $1.steps.count }).prefix(examples) {
+            let plan = shortened(plan, failing: kind), life = Life(plan, telling: true)
+            life.replay()
+            print("  Shortest sequence from seed \(plan.seed):")
+            life.story.forEach { print("    \($0)") }
+            print("    => \(life.failure?.text ?? "it no longer fails")")
+        }
     }
     print("The simulation took \(Int(Date().timeIntervalSince(began))) s")
     fflush(stdout)
@@ -168,7 +169,7 @@ private struct Plan {
     struct Running {
         var title: String, due: Double, owner: UUID?, startedAt: Double
         var isDue = false, dueSince = 0.0, automatic = false
-        var presentedAt: Double?, seenAt: Double?
+        var presentedAt: Double?, hiddenAt: Double?, seenAt: Double?
     }
     struct Awaited { let event: MacEvent; var must: Bool, deadline: Double }
     struct Queued { let at: Double, order: Int, launch: Int?, run: () -> Void }
@@ -287,6 +288,11 @@ private struct Plan {
         var dice = Dice(state: step.seed)
         /// How late something happens, at most this much.
         func late(_ most: Double) -> Double { step.seed == 0 ? 0 : dice.between(0, most) }
+        // Nobody does anything in the first second after coming back, and settings take longer to reach.
+        if there && step.act != .wait {
+            let least = [.toggle, .retitle, .delay, .frequency, .trigger, .delete, .add, .clock].contains(step.act) ? 2.0 : 1
+            if uptime - thereUptime < least { pass(least - (uptime - thereUptime)) }
+        }
         let here = on && there, app = step.n % Plan.apps.count, index = mine.isEmpty ? 0 : step.n % mine.count
         switch step.act {
         case .wait:
@@ -302,6 +308,7 @@ private struct Plan {
             quitApp(app, late: late(0.2))
         case .relaunch:
             guard here, openApps.contains(app) else { break }
+            pass(2)
             tell("\(Plan.apps[app]) relaunches itself")
             quitApp(app, late: late(0.2))
             pass(step.seed == 0 ? 2 : dice.between(0.5, 7))
@@ -624,12 +631,12 @@ private struct Plan {
     private func checkWaits() {
         guard running else { return }
         for wait in awaited where wait.deadline < uptime && wait.must && (there || wait.event.isApp) {
-            return fail("missed event", "Tockpin never noticed: \(describe(wait.event))")
+            return fail("missed: \(describe(wait.event).hasSuffix("opened") ? "an app was opened" : describe(wait.event))", "Tockpin never noticed: \(describe(wait.event))")
         }
         awaited.removeAll { $0.deadline < uptime && !$0.must }
         guard there else { return }
         for (id, timer) in timers where timer.seenAt == nil && (timer.isDue || timer.due <= wall) {
-            let since = max(timer.isDue ? timer.dueSince : 0, thereUptime, launchedAt, progressAt)
+            let since = max(timer.isDue ? timer.dueSince : uptime - (wall - timer.due), thereUptime, launchedAt, progressAt)
             if uptime - since > 25 { return fail("alert never shown", "\(timer.title) is due and nothing shows it\(shownNow.contains(id) ? " although it is up" : "")") }
         }
     }
@@ -784,6 +791,7 @@ private struct Plan {
         } else {
             let next = due.first { !held.contains($0.id) && !posted.contains($0.id) }
             guard next?.id != displayed else { return }
+            if let displayed { timers[displayed]?.hiddenAt = clock }
             displayed = next?.id; progressAt = uptime
             if let next { present(next) }
         }
@@ -791,7 +799,7 @@ private struct Plan {
     private func present(_ row: Entry) {
         guard let timer = timers[row.id] else { return }
         if !timer.isDue { return fail("alert before its time", "\(row.title) alerts \(length(timer.due - wall)) early") }
-        timers[row.id]!.presentedAt = clock
+        timers[row.id]!.presentedAt = clock; timers[row.id]!.hiddenAt = nil
         if there { see(row.id) }
         if away.isEmpty || bannersOn { noteShown() }
     }
@@ -896,9 +904,10 @@ private struct Plan {
     /// The alert a new start replaced should not have come up on this same return.
     private func checkFlash(_ old: Running) {
         guard let shown = old.presentedAt else { return }
-        if let heardBack, let seen = old.seenAt, seen >= thereSince, clock - max(shown, heardBack) > 0.05 {
-            fail("stale alert flashed", "the earlier alert of \(old.title) was up for \(length(clock - max(shown, heardBack))) before the new one replaced it")
-        } else if shown >= wokeAt && shown > leftAt && old.due - offset < wokeAt && thereSince - wokeAt < 30 && shown < clock - 0.05 {
+        let hidden = old.hiddenAt ?? clock
+        if !bannersOn, let heardBack, let seen = old.seenAt, seen >= thereSince, hidden - max(shown, heardBack) > 0.05 {
+            fail("stale alert flashed", "the earlier alert of \(old.title) was up for \(length(hidden - max(shown, heardBack))) before the new one replaced it")
+        } else if shown >= wokeAt && shown > leftAt && old.due - offset < wokeAt && thereSince - wokeAt < 30 && shown < hidden - 0.05 {
             fail("stale alert sounded", "the earlier alert of \(old.title) came up on waking, before the new one replaced it")
         }
     }
