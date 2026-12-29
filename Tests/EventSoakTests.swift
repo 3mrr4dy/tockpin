@@ -3,7 +3,7 @@ import Foundation
 /// Plays long random stretches of somebody's days against the real return, reminder and timer rules, with a
 /// virtual clock. What the person should notice is worked out here from what truly happened to the Mac, never
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
-func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...400) } }
+func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...3000) } }
 
 @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>) {
     let zone = NSTimeZone.default, began = Date()
@@ -197,7 +197,7 @@ private struct Plan {
     private var wokeAt = -Double.infinity
 
     // The person
-    private var there = false, thereSince = 0.0, thereUptime = 0.0, leftUptime = 0.0
+    private var there = false, thereSince = 0.0, thereUptime = 0.0, leftAt = -Double.infinity, leftUptime = 0.0
     /// When Tockpin first heard about this return.
     private var heardBack: Double?
     private var habit = Act.close
@@ -327,7 +327,7 @@ private struct Plan {
             // Without a lock screen, a lit display is a return like any other.
             let lit = step.act == .stirLit && (locked || otherUser || locksOnWaking)
             tell("the Mac wakes with nobody there, display \(lit ? "on" : "off"), then sleeps again")
-            wake(lit: lit, late: (late(1.5), late(1.5), late(3)))
+            wake(lit: lit, late: (late(1.5), late(1.5), late(1.8)))
             pass(step.seed == 0 ? 20 : dice.between(0.5, 90))
             if lit { darken(late: (late(0.3), late(1))) }
             pass(0.5)
@@ -345,6 +345,7 @@ private struct Plan {
             otherUser = true; usedByOther = true
             notify(.switchedAway, late: late(0.8))
             look()
+            pass(3)
         case .shutDown:
             guard on, !asleep else { break }
             tell("shuts the Mac down")
@@ -411,6 +412,7 @@ private struct Plan {
     }
 
     private func change(_ act: Act, at index: Int, _ dice: inout Dice) {
+        markDue(); confirmSeen()
         if act == .add {
             added += 1
             let row = Plan.reminder("N\(added)", &dice)
@@ -457,7 +459,7 @@ private struct Plan {
             if let timer, timeline.running.allSatisfy({ $0.id != timer.key }) { end(timer.key) }
             return
         }
-        if let last = mine[index].last { mine[index].days.remove(last.day); mine[index].last = nil }
+        if let last = mine[index].last, last.usesDay == .no { mine[index].days.remove(last.day); mine[index].last = nil }
         if let entry = timeline.running.first(where: { $0.id == timer.key }) {
             return fail("stopped reminder still counting", "\(entry.title) was turned off or deleted, but its timer goes on")
         }
@@ -506,7 +508,7 @@ private struct Plan {
     private func comeBack(_ dice: inout Dice, prompt: Bool) {
         func late(_ most: Double) -> Double { prompt ? 0 : dice.between(0, most) }
         tell("comes back\(asleep ? " and wakes the Mac" : "")\(locked || locksOnWaking ? ", then unlocks it" : "")\(otherUser ? " from the other account" : "")")
-        if asleep { wake(lit: true, late: (late(1.5), late(1.5), late(3))) }
+        if asleep { wake(lit: true, late: (late(1.5), late(1.5), late(1.8))) }
         else if !displayOn { lighten(); notify(.displaysWoke, late: late(0.8)); wokeAt = clock; look() }
         guard locked || otherUser else { return }
         pass(prompt ? 5 : dice.pick([dice.between(0.2, 1.5), dice.between(2, 25)]))
@@ -540,6 +542,8 @@ private struct Plan {
     }
     private func quitApp(_ app: Int, late: Double) {
         openApps.remove(app); quitAt[app] = clock
+        // Closed before anybody could look: either is right.
+        for i in awaited.indices where awaited[i].event == .openedApp(id: "app.\(app)") { awaited[i].must = false }
         appsChanged(late: late)
     }
 
@@ -547,9 +551,10 @@ private struct Plan {
     private func look() {
         let now = on && !asleep && displayOn && !locked && !otherUser
         guard now != there else { return }
-        there = now
         guard now else {
-            leftUptime = uptime; heardBack = nil
+            confirmSeen()
+            there = false
+            leftAt = clock; leftUptime = uptime; heardBack = nil
             // Not handled yet: it belongs to the next return, unless Tockpin is just about to do it.
             for i in awaited.indices where !awaited[i].event.isApp {
                 carry(awaited[i].event, awaited[i].must ? .must : .may)
@@ -557,7 +562,7 @@ private struct Plan {
             }
             return
         }
-        thereSince = clock; thereUptime = uptime
+        there = true; thereSince = clock; thereUptime = uptime
         tally.returns += 1
         // The display being dark for a minute counts as a wake; around a minute either is right.
         carry(.woke, slept || darkFor >= 70 && !usedByOther ? .must : darkFor >= 50 ? .may : .no)
@@ -743,6 +748,7 @@ private struct Plan {
     private func quitTockpin() {
         if unsaved { changeTimers { _ in } }
         reminders.retrySave()
+        confirmSeen()
         running = false; awaited = []; carried = []; displayed = nil
     }
 
@@ -789,6 +795,13 @@ private struct Plan {
         if there { see(row.id) }
         if away.isEmpty || bannersOn { noteShown() }
     }
+    /// An alert that was up for a moment only may or may not have been seen.
+    private func confirmSeen() {
+        guard there else { return }
+        for id in shownNow where clock - max(timers[id]?.presentedAt ?? clock, thereSince) > 2 {
+            if let i = owner(of: id) { mine[i].last?.usesDay = .must }
+        }
+    }
     /// Tells the reminders which alert is in front of somebody, as far as Tockpin can know.
     private func noteShown() {
         for id in shownNow {
@@ -802,7 +815,7 @@ private struct Plan {
     private func see(_ id: UUID) {
         guard let timer = timers[id], timer.seenAt == nil else { return }
         timers[id]!.seenAt = clock
-        if let i = owner(of: id) { mine[i].last?.usesDay = .must }
+        if let i = owner(of: id), mine[i].last?.usesDay == .no { mine[i].last?.usesDay = .may }
         tally.alerts += 1
         tell("  the alert of \(timer.title) shows")
     }
@@ -817,6 +830,7 @@ private struct Plan {
         return (since(next) + 4, next)
     }
     private func react(_ id: UUID) {
+        confirmSeen()
         guard let timer = timers[id] else { return fail("alert of an ended timer", "an alert is still up after its timer ended") }
         if habit == .snooze {
             tell("  snoozes \(timer.title) for 5 min")
@@ -847,7 +861,7 @@ private struct Plan {
         carried.removeAll { $0.event == event }
         if !event.isApp { handledAt.append((event, clock)) }
 
-        markDue()
+        markDue(); confirmSeen()
         startedNow = []
         let expected = mine.map { expectation(for: $0, event) }
         let old = Dictionary(timers.filter { $0.value.owner != nil }.map { ($0.value.owner!, $0.key) }, uniquingKeysWith: { a, _ in a })
@@ -884,7 +898,7 @@ private struct Plan {
         guard let shown = old.presentedAt else { return }
         if let heardBack, let seen = old.seenAt, seen >= thereSince, clock - max(shown, heardBack) > 0.05 {
             fail("stale alert flashed", "the earlier alert of \(old.title) was up for \(length(clock - max(shown, heardBack))) before the new one replaced it")
-        } else if shown >= wokeAt && old.due - offset < wokeAt && thereSince - wokeAt < 30 && shown < clock - 0.05 {
+        } else if shown >= wokeAt && shown > leftAt && old.due - offset < wokeAt && thereSince - wokeAt < 30 && shown < clock - 0.05 {
             fail("stale alert sounded", "the earlier alert of \(old.title) came up on waking, before the new one replaced it")
         }
     }
