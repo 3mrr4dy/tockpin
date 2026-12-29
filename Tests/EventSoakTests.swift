@@ -646,6 +646,8 @@ private struct Plan {
         awaited.removeAll { $0.deadline < uptime && !$0.must }
         guard there else { return }
         for (id, timer) in timers where timer.seenAt == nil && (timer.isDue || timer.due <= wall) {
+            // For 30 s after a login its app may still open by itself and start it again.
+            if clock < loginEnds + 5, let i = owner(of: id), mine[i].row.trigger.event.isApp { continue }
             let since = max(timer.isDue ? timer.dueSince : uptime - (wall - timer.due), thereUptime, launchedAt, progressAt)
             if uptime - since > 25 { return fail("alert never shown", "\(timer.title) is due and nothing shows it\(shownNow.contains(id) ? " although it is up" : "")") }
         }
