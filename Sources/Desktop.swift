@@ -140,8 +140,11 @@ final class KeyPanel: NSPanel {
 
     /// The watcher first: what came due while the Mac was off may have to make way for the event that is coming.
     func beginAlerts(startedUp: Bool, loggedIn: Bool) {
-        alerts.setAway(.locked, eventWatcher.read().locked)
+        let locked = eventWatcher.read().locked
+        alerts.setAway(.locked, locked)
         eventWatcher.start(startedUp: startedUp, loggedIn: loggedIn)
+        // Opened in the middle of an unlock, it may have read an old state and missed the notification.
+        if locked { eventWatcher.recheck { [weak self] in if !$0.locked { self?.alerts.setAway(.locked, false) } } }
         s.tick()
     }
 
@@ -152,6 +155,7 @@ final class KeyPanel: NSPanel {
             guard let self, let row = self.s.timeline.running.first(where: { $0.id == id }) else { return }
             self.s.finish(row, cancel: true)
         }
+        eventReminders.rename = { [weak self] id, title in self?.s.rename(id, title) }
         eventWatcher.onEvent = { [weak self] event in
             self?.eventReminders.handle(event)
             self?.refresh()

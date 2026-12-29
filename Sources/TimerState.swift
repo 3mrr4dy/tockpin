@@ -297,6 +297,10 @@ enum ComposerField: Equatable { case title, duration }
         change(keep: true) { $0.extend(item.id, seconds: Double(minutes) * 60, now: extendedAt) }
         if sync { syncEntry(item.id, mayCreate: true) }
     }
+    func rename(_ id: UUID, _ title: String) {
+        change(keep: true) { $0.rename(id, title) }
+        if sync { syncEntry(id, mayCreate: false) }
+    }
     /// Brings back a reminder that ended unanswered. Returns whether it started.
     func remindAgain(_ item: Entry, in minutes: Int) -> Bool {
         let startedAt = Date()

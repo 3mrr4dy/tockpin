@@ -444,18 +444,24 @@ private struct Plan {
             mine.remove(at: index)
             return
         default:
+            var moved = false
             switch act {
             case .retitle: row.title += "'"
             case .delay: row.delay = Plan.delay(&dice)
             case .frequency: row.frequency = row.frequency == .everyTime ? .oncePerDay : .everyTime
             default:
                 let trigger = Plan.trigger(&dice)
-                if trigger != row.trigger { mine[index].last = nil }
+                moved = trigger.event != row.trigger.event
                 row.trigger = trigger
             }
             tell("edits \(row.title): now \(describe(row))")
             // As the page sends it, with whatever it knew about the last start.
             reminders.save(row, at: date)
+            if moved {
+                // Like turning the old one off and a new one on.
+                stopped(old, index: index)
+                mine[index].last = nil; mine[index].days = []
+            } else if let old, !old.value.isDue { timers[old.key]!.title = row.title }
             if act == .frequency, mine[index].last?.usesDay == .must { mine[index].last?.usesDay = .may }
         }
         mine[index].row = row; mine[index].editedAt = clock
@@ -739,6 +745,12 @@ private struct Plan {
         away = locked ? [0] : []
         tracker = ReturnTracker(locked: locked, switchedAway: otherUser)
         sleepNoticed = asleepFor; held = []; opening = []; loginEnds = -.infinity
+        if locked {
+            after(ReturnTracker.settling, launch: launch) {
+                if self.tracker.settlesAt == nil { self.settle() }
+                if !self.locked && self.away.remove(0) != nil && self.away.isEmpty { self.noteShown() }
+            }
+        }
         known = OpenApps(ids: Set(openApps.filter { !startedUp || clock - (openedAt[$0] ?? 0) >= 180 }.map { "app.\($0)" }))
         if startedUp {
             for app in openApps {
@@ -757,6 +769,7 @@ private struct Plan {
     private func connect() {
         reminders.timer = { [unowned self] id in self.timeline.running.first { $0.id == id } }
         reminders.cancel = { [unowned self] id in self.changeTimers { $0.finish(id, cancelled: true, now: self.date) } }
+        reminders.rename = { [unowned self] id, title in self.changeTimers { $0.rename(id, title) } }
         reminders.start = { [unowned self] row, due in
             var entry: Entry?
             self.changeTimers { entry = $0.startAutomatic(row.title, row.kind, due: due, replacing: row.lastTimer, now: self.date) }
@@ -855,6 +868,8 @@ private struct Plan {
         if habit == .snooze && timer.snoozes < 2 {
             timers[id]!.snoozes += 1
             tell("  snoozes \(timer.title) for 5 min")
+            // The person's own from now on.
+            timers[id]!.owner = nil; timers[id]!.automatic = false
             timers[id]!.due = wall + 300; timers[id]!.isDue = false; timers[id]!.seenAt = nil; timers[id]!.presentedAt = nil
             changeTimers { $0.extend(id, seconds: 300, now: self.date) }
         } else {

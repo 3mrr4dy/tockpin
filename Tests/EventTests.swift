@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminderTests() } }
@@ -23,10 +24,11 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         func attach(_ reminders: EventReminders) {
             reminders.timer = { self.active[$0] }
             reminders.cancel = { self.active[$0] = nil }
+            reminders.rename = { self.active[$0]?.title = $1 }
             reminders.start = { row, due in
                 guard !self.refuses else { return nil }
                 let entry = Entry(title: row.title, kind: row.kind, dueAt: due)
-                if let last = row.lastTimer { self.active[last] = nil }
+                if let last = row.lastTimer, self.active[last]?.automatic != false { self.active[last] = nil }
                 self.active[entry.id] = entry; self.started.append((row.title, due))
                 return entry.id
             }
@@ -121,6 +123,53 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         check(timers.started.count == 2, "a daily reminder moved to another event may start that day")
     }
 
+    do {
+        let mail = EventReminder.Trigger.opensApp(id: "com.apple.mail", name: "Mail")
+        for (from, to, event) in [(EventReminder.Trigger.startsUp, mail, MacEvent.startedUp), (safari, mail, .openedApp(id: "com.apple.Safari"))] {
+            let (store, timers) = reminders([EventReminder(title: "moved", trigger: from, delay: 180, frequency: .oncePerDay)])
+            store.handle(event, at: morning)
+            let timer = store.rows[0].lastTimer!
+            var edited = store.rows[0]
+            edited.title = "Renamed"; edited.delay = 5
+            store.save(edited, at: morning + 60)
+            check(timers.active[timer]?.title == "Renamed" && timers.active[timer]?.dueAt == morning + 180 * 60,
+                  "another title reaches the timer that counts, and another delay waits for the next one")
+            edited.trigger = to; edited.delay = 0
+            store.save(edited, at: morning + 300)
+            check(timers.active.isEmpty && store.status(of: store.rows[0], now: morning + 300) == .neverStarted, "another event or app stops the timer the old one started")
+            store.handle(event, at: morning + 400)
+            store.handle(.openedApp(id: "com.apple.mail"), at: morning + 600)
+            check(timers.started.map(\.due) == [morning + 180 * 60, morning + 600], "and the new one starts its own")
+        }
+    }
+
+    // A snoozed timer is the person's
+    for delay in [0, 50] {
+        let (store, _) = reminders([EventReminder(title: "each", trigger: .unlocks, delay: delay)])
+        let id = store.rows[0].id
+        var timeline = Timeline()
+        store.timer = { id in timeline.running.first { $0.id == id } }
+        store.cancel = { timeline.finish($0, cancelled: true, now: morning) }
+        func unlock(at now: Date) {
+            store.start = { row, due in timeline.startAutomatic(row.title, row.kind, due: due, replacing: row.lastTimer, takesSyncID: true, now: now).id }
+            store.handle(.unlocked, at: now)
+        }
+        unlock(at: morning)
+        let first = store.rows[0].lastTimer!, seen = morning + Double(delay) * 60
+        timeline.setSyncID(first, "apple")
+        timeline.reconcile(at: seen)
+        store.noteShown(first, at: seen)
+        timeline.extend(first, seconds: 600, now: seen + 5)
+        check(store.reminder(startedBy: first) == nil && store.status(of: store.rows[0], now: seen + 6) == .last(morning), "a snoozed timer is no longer its reminder's")
+        // Due again behind the lock screen.
+        timeline.reconcile(at: seen + 700)
+        unlock(at: seen + 900)
+        check(timeline.entry(first)?.endedAt == nil && timeline.entry(first)?.reminderID == "apple" && timeline.running.count == 2 && timeline.history.isEmpty,
+              "the next event starts its own timer beside it")
+        store.setOn(id, false, at: seen + 901)
+        check(timeline.running.contains { $0.id == first }, "and it stays when the reminder is turned off")
+    }
+
     // What a new event does with the timer the last one left
     do {
         let (store, timers) = reminders([EventReminder(title: "later", trigger: .unlocks, delay: 30)])
@@ -204,6 +253,8 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         check(store.reminder(startedBy: store.rows[0].lastTimer!)?.title == "daily" && store.reminder(startedBy: UUID()) == nil, "a timer leads back to its reminder")
         timers.active = [:]
         check(status(morning + 3600) == .doneToday(at: morning) && status(nextMorning) == .last(morning), "and it is done for that day only")
+        store.setOn(store.rows[0].id, false, at: morning + 3600)
+        check(status(morning + 3600) == .last(morning), "one that is off doesn't promise another day")
     }
 
     // The Mac is shut down before the delay is over, with the real files.
@@ -346,6 +397,11 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         store.handle(.woke, at: morning); store.handle(.woke, at: morning + 30)
         check(timers.started.count == 1 && store.error != nil, "a start that can't be recorded still isn't repeated")
         store.noteShown(store.rows[0].lastTimer!, at: morning + 31)
+        var changes = 0
+        let watching = store.objectWillChange.sink { changes += 1 }
+        for _ in 0..<5 { store.retrySave(); store.noteShown(store.rows[0].lastTimer!, at: morning + 32) }
+        check(changes == 0 && store.error != nil, "trying again every second doesn't redraw the page every second")
+        watching.cancel()
         try setWritable(url, true)
         store.retrySave()
         check(store.error == nil && EventReminders(url: url).rows == store.rows && store.rows[0].lastStarted == morning &&

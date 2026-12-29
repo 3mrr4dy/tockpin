@@ -15,7 +15,7 @@ struct Entry: Codable, Identifiable, Equatable {
     var endedAt: Date?
     var cancelled = false
     var reminderID: String?
-    /// Started by an event on the Mac, not by the person.
+    /// Started by an event on the Mac, not by the person. False once the person snoozed it: it is theirs from then on.
     var automatic: Bool?
 
     func isDue(at now: Date) -> Bool { alerted || dueAt <= now }
@@ -57,12 +57,18 @@ struct Timeline {
         running.first { $0.id == id } ?? history.first { $0.id == id }
     }
     mutating func add(_ title: String, _ kind: Kind, due: Date, now: Date = Date()) -> Entry {
-        let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let row = Entry(title: label.isEmpty ? "Tockpin Timer" : label, kind: kind, createdAt: now, dueAt: due)
+        let row = Entry(title: Self.label(title), kind: kind, createdAt: now, dueAt: due)
         add(row)
         return row
     }
     mutating func add(_ row: Entry) { running.append(row) }
+    private static func label(_ title: String) -> String {
+        let label = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty ? "Tockpin Timer" : label
+    }
+    mutating func rename(_ id: UUID, _ title: String) {
+        if let i = running.firstIndex(where: { $0.id == id }) { running[i].title = Self.label(title) }
+    }
     @discardableResult mutating func reconcile(at now: Date = Date()) -> Bool {
         var changed = false
         for i in running.indices where !running[i].alerted && running[i].dueAt <= now {
@@ -74,6 +80,7 @@ struct Timeline {
         guard let i = running.firstIndex(where: { $0.id == id }) else { return }
         // A due timer counts from now, even if the clock has since moved back behind its deadline.
         let start = running[i].alerted ? now : max(now, running[i].dueAt)
+        if running[i].alerted { running[i].automatic = false }
         running[i].dueAt = start.addingTimeInterval(seconds); running[i].alerted = false
     }
     mutating func finish(_ id: UUID, cancelled: Bool = false, now: Date = Date()) {
@@ -83,11 +90,12 @@ struct Timeline {
         history.insert(row, at: history.firstIndex { Self.newerFirst(row, $0) } ?? history.endIndex)
         unsavedHistory.append(row)
     }
-    /// Starts a timer for an event on the Mac, in place of the one its last event left.
+    /// Starts a timer for an event on the Mac, in place of the one its last event left. One that was snoozed stays.
     /// `takesSyncID`: along with the Apple reminder linked to that one.
     mutating func startAutomatic(_ title: String, _ kind: Kind, due: Date, replacing last: UUID?, takesSyncID: Bool = false, now: Date) -> Entry {
         var row = add(title, kind, due: due, now: now)
         row.automatic = true
+        let last = running.contains { $0.id == last && $0.automatic == false } ? nil : last
         if takesSyncID, let last, let link = entry(last)?.reminderID {
             setSyncID(last, nil)
             row.reminderID = link

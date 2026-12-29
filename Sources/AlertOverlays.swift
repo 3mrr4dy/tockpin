@@ -16,6 +16,7 @@ import AppKit
     private var previewClock: Timer?
     /// Waits for a pause in the typing before an alert that interrupts takes the keyboard.
     private var pause: Timer?
+    private var waitsForPause = false
     private static let quiet = 2.0
     var takesKeyboard: Bool
     /// Seconds since the last key was pressed in any app. Needs no permission.
@@ -42,7 +43,7 @@ import AppKit
         menuOpen = false
         let isNew = panels.isEmpty
         present(row, animated: animated)
-        if isNew || pause != nil { takeKeyboard(afterPause: row.interrupts) }
+        if isNew || waitsForPause { takeKeyboard(afterPause: row.interrupts) }
         startCountdown()
         scheduleClose(row)
     }
@@ -53,6 +54,8 @@ import AppKit
         guard away.isEmpty != before, let row = shown, displayed == row.id else { return }
         if before { s.alertClock.pause(at: Date()) }
         else if !menuOpen { startCountdown() }
+        // What was typed before somebody is back says nothing about what they do now.
+        if waitsForPause { takeKeyboard(afterPause: true) }
         scheduleClose(row)
     }
 
@@ -68,12 +71,15 @@ import AppKit
     /// Return meant for it. It takes the keyboard once nobody has typed for a while, so it can still be answered from there.
     private func takeKeyboard(afterPause: Bool) {
         pause?.invalidate(); pause = nil
+        waitsForPause = afterPause && takesKeyboard
         guard takesKeyboard else { return }
         guard afterPause else { panels.first?.makeKey(); return }
+        // The wait begins once somebody can see the alert.
+        guard away.isEmpty else { return }
         let shownAt = ProcessInfo.processInfo.systemUptime
         let clock = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.away.isEmpty, !self.menuOpen, ProcessInfo.processInfo.systemUptime - shownAt >= Self.quiet,
+                guard let self, !self.menuOpen, ProcessInfo.processInfo.systemUptime - shownAt >= Self.quiet,
                       self.sinceKeyPress() >= Self.quiet else { return }
                 self.takeKeyboard(afterPause: false)
             }
@@ -126,7 +132,7 @@ import AppKit
 
     func clear(animated: Bool = false) {
         closing?.cancel(); closing = nil
-        pause?.invalidate(); pause = nil
+        pause?.invalidate(); pause = nil; waitsForPause = false
         let retiring = panels
         retiring.forEach { ($0.contentView as? AlertSurface)?.cancelReveal() }
         panels.removeAll()

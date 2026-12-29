@@ -120,6 +120,18 @@ extension Desktop {
         while overlays.first?.isKeyWindow != true && Date().timeIntervalSince(asked) < 3 { spin(0.05) }
         check(overlays.first?.isKeyWindow == true, "once they pause it can be answered from the keyboard")
         s.timeline.pending.forEach { s.finish($0) }
+
+        var asks = 0
+        alerts.sinceKeyPress = { asks += 1; return 60 }
+        alerts.setAway(.locked, true)
+        eventWatcher.onEvent(.woke)
+        spin(2.5)
+        check(!overlays.isEmpty && asks == 0 && !overlays.contains { $0.isKeyWindow }, "behind the lock screen an alert waits without looking at the keyboard")
+        let unlocked = Date()
+        alerts.setAway(.locked, false)
+        while overlays.first?.isKeyWindow != true && Date().timeIntervalSince(unlocked) < 5 { spin(0.05) }
+        check(overlays.first?.isKeyWindow == true && Date().timeIntervalSince(unlocked) >= 2, "and takes it two seconds after the unlock at the earliest")
+        s.timeline.pending.forEach { s.finish($0) }
         alerts.sinceKeyPress = { 0.3 }
         s.create("QA ordinary", due: Date().addingTimeInterval(0.2), kind: .reminder, keepComposer: true)
         spin(0.3)
@@ -204,6 +216,22 @@ extension Desktop {
         regularAlerts = nil
         s.fullScreen = true
         s.prefs.removeObject(forKey: "postedAlerts")
+        // Opened while the screen unlocks: the notification went out before anybody listened.
+        let closes = s.autoClose
+        s.autoClose = true
+        state.locked = true
+        beginAlerts(startedUp: false, loggedIn: false)
+        state.locked = false
+        s.create("QA stale lock", due: Date().addingTimeInterval(0.1), kind: .reminder, keepComposer: true)
+        spin(0.2)
+        s.tick()
+        check(!overlays.isEmpty && s.alertClock.deadline == nil, "an alert waits while the screen reads as locked")
+        let asked = Date()
+        while s.alertClock.deadline == nil && Date().timeIntervalSince(asked) < 5 { spin(0.05) }
+        check(s.alertClock.deadline != nil && !eventWatcher.tracker.locked, "a lock that was read too late doesn't keep alerts open")
+        eventWatcher.stop()
+        s.timeline.running.forEach { s.finish($0, cancel: true) }
+        s.autoClose = closes
         eventWatcher.read = read
         refresh()
     }
@@ -242,6 +270,9 @@ extension Desktop {
 
     private func runOtherCopiesSmoke(_ check: (Bool, String) -> Void) {
         check(OtherCopies().find().isEmpty, "this copy doesn't mistake itself for another one")
+        let me = getpid(), parent = getppid()
+        check(OtherCopies.opened(parent, before: me) && !OtherCopies.opened(me, before: parent) && !OtherCopies.opened(me, before: me),
+              "of two copies, only the one that opened later asks")
         var others = [NSRunningApplication.current], asked = 0, told = 0, quits = true, answer = true
         let copies = OtherCopies(find: { others }, ask: { _ in asked += 1; return answer },
                                  quit: { _ in if quits { others = [] } }, sayItStays: { told += 1 }, patience: 0.2)

@@ -19,13 +19,16 @@ import Foundation
 
     @Published private(set) var rows: [EventReminder] = []
     @Published var error: String?
-    /// Starts a timer for this reminder, due at this time, in place of its last one if that is still there.
+    /// Starts a timer for this reminder, due at this time, in place of its last one if that is still there and
+    /// wasn't snoozed.
     /// Returns its id, or nil when it didn't start.
     var start: (EventReminder, Date) -> UUID? = { _, _ in nil }
     /// The timer with this id, while it runs or waits for an answer.
     var timer: (UUID) -> Entry? = { _ in nil }
     /// Cancels a timer this started.
     var cancel: (UUID) -> Void = { _ in }
+    /// Gives a timer this started another title.
+    var rename: (UUID, String) -> Void = { _, _ in }
 
     private let url: URL?
     /// The file holds something that couldn't be read. It is copied before the first change replaces it.
@@ -57,15 +60,17 @@ import Foundation
             return write(next)
         }
         // The event may have come while the row was being edited, so its own record counts.
-        // Another event hasn't started anything today.
+        // Another event is another reminder: it hasn't started anything today.
+        let isOther = row.trigger.event != rows[i].trigger.event, counting = countingTimer(of: rows[i], at: now)
+        let stops = counting != nil && rows[i].isOn && (!row.isOn || isOther)
         row.lastTimer = rows[i].lastTimer
         row.lastShown = rows[i].lastShown
-        let stopped = rows[i].isOn && !row.isOn ? countingTimer(of: row, at: now) : nil
-        if stopped != nil && row.lastShown == nil { row.lastTimer = nil }
-        row.lastStarted = row.trigger.event == rows[i].trigger.event ? rows[i].lastStarted : nil
+        if stops && row.lastShown == nil { row.lastTimer = nil }
+        row.lastStarted = isOther ? nil : rows[i].lastStarted
+        let renames = row.title != rows[i].title
         next[i] = row
         guard write(next) else { return false }
-        if let stopped { cancel(stopped) }
+        if let counting { if stops { cancel(counting) } else if renames { rename(counting, row.title) } }
         return true
     }
     /// Turning one off, like deleting it, also stops the timer it started, unless that is due already.
@@ -81,24 +86,31 @@ import Foundation
 
     // MARK: Its timers
 
-    func reminder(startedBy timer: UUID) -> EventReminder? { rows.first { $0.lastTimer == timer } }
+    /// Its last timer, while that runs or waits. One the person snoozed is no longer the reminder's.
+    private func lastTimer(of row: EventReminder) -> Entry? {
+        row.lastTimer.flatMap(timer).flatMap { $0.automatic == false ? nil : $0 }
+    }
+    func reminder(startedBy timer: UUID) -> EventReminder? {
+        rows.first { $0.lastTimer == timer && lastTimer(of: $0) != nil }
+    }
 
     func status(of row: EventReminder, now: Date) -> Status {
-        if let started = row.lastTimer.flatMap(timer) {
+        if let started = lastTimer(of: row) {
             return started.isDue(at: now) ? .waiting(since: started.dueAt) : .counting(until: started.dueAt)
         }
         guard let last = row.lastStarted else { return .neverStarted }
-        return row.mayStart(at: now) ? .last(last) : .doneToday(at: last)
+        // One that is off doesn't start again tomorrow either.
+        return row.isOn && !row.mayStart(at: now) ? .doneToday(at: last) : .last(last)
     }
     private func countingTimer(of row: EventReminder, at now: Date) -> UUID? {
-        row.lastTimer.flatMap(timer).flatMap { $0.isDue(at: now) ? nil : $0.id }
+        lastTimer(of: row).flatMap { $0.isDue(at: now) ? nil : $0.id }
     }
 
     /// Whether its event would start a timer now. A last one that still counts down is left alone. One that came
     /// due unanswered makes way, and if nobody saw its alert, it doesn't use up the day either.
     func starts(_ row: EventReminder, at now: Date) -> Bool {
         guard row.isOn else { return false }
-        guard let last = row.lastTimer.flatMap(timer) else { return row.mayStart(at: now) }
+        guard let last = lastTimer(of: row) else { return row.mayStart(at: now) }
         guard last.isDue(at: now) else { return false }
         if let started = row.lastStarted, (0..<Self.sameReturn).contains(now.timeIntervalSince(started)) { return false }
         return row.lastShown == nil || row.mayStart(at: now)
@@ -137,7 +149,8 @@ import Foundation
             }
         } catch {
             saveFailure = "Could not save your automatic reminders: \(error.localizedDescription)"
-            self.error = saveFailure
+            // Tried again every second while a timer counts, so say it once.
+            if self.error != saveFailure { self.error = saveFailure }
             return false
         }
         rows = next; unsaved = false
