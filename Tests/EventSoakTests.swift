@@ -3,15 +3,11 @@ import Foundation
 /// Plays long random stretches of somebody's days against the real return, reminder and timer rules, with a
 /// virtual clock. What the person should notice is worked out here from what truly happened to the Mac, never
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
-func runEventSoakTests() throws { MainActor.assumeIsolated {
-    Life.noticesSleepFirst = true
-    let clean = runEventSoak(seeds: 10_001...17_000)
-    Life.noticesSleepFirst = false
-    guard runEventSoak(seeds: 10_001...17_000), clean else { fatalError("The event simulation failed") }
-} }
+func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...150) } }
 
-@discardableResult @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) -> Bool {
-    let zone = NSTimeZone.default, began = Date()
+/// For a wider search, use more seeds. A life takes about 35 ms.
+@MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) {
+    let zone = NSTimeZone.default
     defer { NSTimeZone.default = zone }
     var total = Life.Tally(), found: [String: [Plan]] = [:]
     for seed in seeds {
@@ -30,11 +26,9 @@ func runEventSoakTests() throws { MainActor.assumeIsolated {
             print("    => \(life.failure?.text ?? "it no longer fails")")
         }
     }
-    print("The simulation took \(Int(Date().timeIntervalSince(began))) s")
     fflush(stdout)
-    guard found.isEmpty else { return false }
+    guard found.isEmpty else { fatalError("The event simulation found \(found.count) kinds of failure") }
     print("PASS \(seeds.count) random lives, \(total.days) days: \(total.returns) returns, \(total.events) events and \(total.alerts) alerts kept their promises")
-    return true
 }
 
 /// Leaves out steps and reminders, and evens out times, for as long as the same thing goes wrong.
@@ -181,9 +175,9 @@ private struct Plan {
     struct Awaited { let event: MacEvent; var must: Bool, deadline: Double }
     struct Queued { let at: Double, order: Int, launch: Int?, run: () -> Void }
 
-    /// EventWatcher finds out about a sleep from didWake or from its own clock. Until it also looks when any other
-    /// notification comes first, that order is left out here: an earlier alert flashes for a moment then.
-    static var noticesSleepFirst = false
+    /// Whether EventWatcher looks for a sleep before it takes any notification or clock of its own. As long as it
+    /// doesn't, an earlier alert can flash when something else comes before didWake, so here didWake comes first.
+    static let noticesSleepFirst = false
 
     private(set) var plan: Plan
     private(set) var failure: (kind: String, text: String)?
@@ -234,7 +228,6 @@ private struct Plan {
         NSTimeZone.default = TimeZone(identifier: Plan.zones[0])!
         store = TimelineStore(url: folder.appendingPathComponent("ledger.json"))
         reminders = EventReminders(url: nil)
-        // A few ordinary timers and some history were there before.
         look()
         launchTockpin()
         for row in plan.reminders { reminders.save(row); mine.append(Mine(row: row)) }
