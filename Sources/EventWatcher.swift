@@ -96,7 +96,7 @@ import Security
         return tracker.expects(event, at: Self.clock)
     }
     /// Reads the Mac's state soon, in case a notification never came.
-    func recheck() { after(ReturnTracker.settling) { $0.settle() } }
+    func recheck() { after(ReturnTracker.settling) { if $0.tracker.settlesAt == nil { $0.settle() } } }
 
     private func report(_ events: [MacEvent]) {
         if let time = tracker.settlesAt {

@@ -73,6 +73,7 @@ extension Desktop {
         check(active("QA later").isEmpty, "deleting it does too")
         setComposer(false)
         setWidget(false, animated: false)
+        clearEventReminders()
 
         s.create("QA mine", due: Date().addingTimeInterval(600), kind: .reminder, keepComposer: true)
         eventReminders.save(EventReminder(title: "QA newer", trigger: .wakes, delay: 30))
