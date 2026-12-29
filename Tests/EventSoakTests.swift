@@ -501,6 +501,7 @@ private struct Plan {
         displayOn = true; darkSince = nil; darkness += 1
     }
     private func wake(lit: Bool, late: (Double, Double, Double)) {
+        pass(2) // No sleep is shorter.
         let locks = locksOnWaking
         asleep = false; wokeAt = clock; ticks = false
         if locks { lockScreen(late: late.2) }
