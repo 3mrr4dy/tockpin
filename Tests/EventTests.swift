@@ -109,7 +109,7 @@ func runEventTests() throws { try MainActor.assumeIsolated { try runEventReminde
         edited.title = " Pay\nrent "; edited.delay = 5000
         store.save(edited)
         check(store.rows[0].title == "Pay rent" && store.rows[0].delay == EventReminder.maxDelay, "a saved row is cleaned up")
-        store.handle(opened, at: morning + 60)
+        store.handle(opened, at: morning + 30)
         check(timers.started.count == 1, "editing doesn't forget the timer that still runs")
         timers.active = [:]
         for isOn in [false, true] { store.setOn(row.id, isOn) }
