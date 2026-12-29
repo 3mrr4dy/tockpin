@@ -94,6 +94,6 @@ func runReturnTests() throws {
     var apps = OpenApps(ids: open)
     check(apps.update(both, at: 0) == ["com.example.new"] && apps.update(open, at: 100).isEmpty &&
           apps.update(both, at: 111) == ["com.example.new"], "an app counts as opened when it wasn't running")
-    check(apps.update(open, at: 200).isEmpty && apps.update(both, at: 205).isEmpty && apps.update(both, at: 300).isEmpty,
+    check(apps.update(open, at: 200).isEmpty && apps.update(both, at: 201).isEmpty && apps.update(both, at: 300).isEmpty,
           "an app that relaunches itself doesn't")
 }

@@ -20,6 +20,8 @@ import Security
     private var loginEnds = -Double.infinity
     private var opening = Set<String>()
     private var timeAsleep = EventWatcher.asleep
+    /// The last sleep was noticed before macOS said that the Mac woke.
+    private var wakeNoticed = false
     private(set) var tracker = ReturnTracker(locked: false)
     private var openApps = OpenApps(ids: [])
     private var observers: [Any] = []
@@ -72,11 +74,20 @@ import Security
     @objc private func screenUnlocked() { note(.unlocked) }
 
     func note(_ change: ReturnTracker.Change) {
-        if change == .woke { timeAsleep = Self.asleep }
-        report(tracker.note(change, at: Self.clock))
+        guard change == .woke else {
+            noticeSleep()
+            return report(tracker.note(change, at: Self.clock))
+        }
+        let counted = wakeNoticed && Self.asleep - timeAsleep <= 1
+        wakeNoticed = false; timeAsleep = Self.asleep
+        if !counted { report(tracker.note(.woke, at: Self.clock)) }
     }
-    /// A clock of ours can go off before macOS says that the Mac woke.
-    func noticeSleep() { if Self.asleep - timeAsleep > 1 { note(.woke) } }
+    /// A clock of ours, or another notification, can come before macOS says that the Mac woke.
+    func noticeSleep() {
+        guard Self.asleep - timeAsleep > 1 else { return }
+        wakeNoticed = true; timeAsleep = Self.asleep
+        report(tracker.note(.woke, at: Self.clock))
+    }
 
     func appsChanged(_ running: Set<String>) {
         let opened = openApps.update(running, at: Self.clock)
@@ -114,7 +125,11 @@ import Security
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Something happened on this Mac")
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, seconds)) { [weak self] in
             ProcessInfo.processInfo.endActivity(activity)
-            MainActor.assumeIsolated { if let self { body(self) } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.noticeSleep()
+                body(self)
+            }
         }
     }
 

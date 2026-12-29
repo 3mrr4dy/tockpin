@@ -175,9 +175,8 @@ private struct Plan {
     struct Awaited { let event: MacEvent; var must: Bool, deadline: Double }
     struct Queued { let at: Double, order: Int, launch: Int?, run: () -> Void }
 
-    /// Whether EventWatcher looks for a sleep before it takes any notification or clock of its own. As long as it
-    /// doesn't, an earlier alert can flash when something else comes before didWake, so here didWake comes first.
-    static let noticesSleepFirst = false
+    /// EventWatcher looks for a sleep before it takes any notification or clock of its own, so didWake may come late.
+    static let noticesSleepFirst = true
 
     private(set) var plan: Plan
     private(set) var failure: (kind: String, text: String)?
@@ -313,7 +312,7 @@ private struct Plan {
             pass(2)
             tell("\(Plan.apps[app]) relaunches itself")
             quitApp(app, late: late(0.2))
-            pass(step.seed == 0 ? 2 : dice.between(0.5, 7))
+            pass(step.seed == 0 ? 1 : dice.between(0.3, 1.4))
             openApps.insert(app); openedAt[app] = clock; appsChanged(late: late(0.2)); pass(0.3)
         case .lock:
             guard here else { break }
@@ -547,9 +546,9 @@ private struct Plan {
     private func openApp(_ app: Int, late: Double) {
         openApps.insert(app); openedAt[app] = clock
         guard running else { return }
-        // Back within about 10 s it relaunched itself, unless Tockpin wasn't there to see it quit.
+        // Back within about 2 s it relaunched itself, unless Tockpin wasn't there to see it quit.
         let quit = quitAt[app], gone = quit.map { uptime - $0.uptime } ?? .infinity
-        if gone >= 8 || clock - quit!.at >= 8 || quit!.launch != launch { expect(.openedApp(id: "app.\(app)"), must: gone >= 15, within: 6) }
+        if gone >= 1.5 || clock - quit!.at >= 1.5 || quit!.launch != launch { expect(.openedApp(id: "app.\(app)"), must: gone >= 3, within: 6) }
         appsChanged(late: late)
     }
     private func quitApp(_ app: Int, late: Double) {

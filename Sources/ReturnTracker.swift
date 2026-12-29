@@ -46,7 +46,7 @@ struct ReturnTracker {
             locked = false
             // Somebody just typed a password or touched the sensor, so there is nothing left to wait for.
             displaysWoke(at: now); settlesAt = nil
-            if lockCounts { waiting.append(.unlocked) }
+            if lockCounts, !waiting.contains(.unlocked) { waiting.append(.unlocked) }
         case .displaysSlept:
             displaysAsleep = true
             if displaysSleptAt == nil { displaysSleptAt = now }
@@ -106,8 +106,8 @@ struct ReturnTracker {
 
 /// Tells an app that opens from one that was already open.
 struct OpenApps {
-    /// One that is back this soon relaunched itself, for example after an update.
-    static let relaunching = 10.0
+    /// One that is back this soon relaunched itself. A person who quits an app and opens it again takes longer.
+    static let relaunching = 2.0
     private(set) var ids: Set<String>
     private var closedAt: [String: TimeInterval] = [:]
     init(ids: Set<String>) { self.ids = ids }
