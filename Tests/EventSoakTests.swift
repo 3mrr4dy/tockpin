@@ -3,7 +3,7 @@ import Foundation
 /// Plays long random stretches of somebody's days against the real return, reminder and timer rules, with a
 /// virtual clock. What the person should notice is worked out here from what truly happened to the Mac, never
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
-func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...1500) } }
+func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...3000) } }
 
 @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) {
     let zone = NSTimeZone.default, began = Date()
@@ -192,7 +192,7 @@ private struct Plan {
 
     // The Mac
     private var on = true, asleep = false, displayOn = true, locked = false, otherUser = false
-    private var darkSince: Double?, darkFor = 0.0, slept = false, lockedByPerson = false, usedByOther = false, darkness = 0
+    private var darkSince: Double?, darkFor = 0.0, slept = false, lockedByPerson = Need.no, usedByOther = false, darkness = 0
     private var openApps = Set<Int>(), quitAt: [Int: Double] = [:], openedAt: [Int: Double] = [:], loginApps = Set<Int>()
     private var boot = 1, bootSeen = 1
     private var wokeAt = -Double.infinity
@@ -288,11 +288,8 @@ private struct Plan {
         var dice = Dice(state: step.seed)
         /// How late something happens, at most this much.
         func late(_ most: Double) -> Double { step.seed == 0 ? 0 : dice.between(0, most) }
-        // Nobody does anything in the first second after coming back, and settings take longer to reach.
-        if there && step.act != .wait {
-            let least = [.toggle, .retitle, .delay, .frequency, .trigger, .delete, .add, .clock].contains(step.act) ? 2.0 : 1
-            if uptime - thereUptime < least { pass(least - (uptime - thereUptime)) }
-        }
+        // Nobody does anything in the first moments after coming back.
+        if there && step.act != .wait && uptime - thereUptime < 2 { pass(2 - (uptime - thereUptime)) }
         let here = on && there, app = step.n % Plan.apps.count, index = mine.isEmpty ? 0 : step.n % mine.count
         switch step.act {
         case .wait:
@@ -304,6 +301,7 @@ private struct Plan {
             openApp(app, late: late(0.2))
         case .quit:
             guard here, openApps.contains(app) else { break }
+            pass(max(0, 2 - (clock - (openedAt[app] ?? 0))))
             tell("quits \(Plan.apps[app])")
             quitApp(app, late: late(0.2))
         case .relaunch:
@@ -320,11 +318,11 @@ private struct Plan {
         case .displayOff:
             guard on, !asleep, displayOn else { break }
             tell("the display goes off")
-            darken(late: (late(0.3), late(1)))
+            darken(late: (late(0.3), late(1.5)))
         case .sleep:
             guard on, !asleep else { break }
             tell("the Mac goes to sleep")
-            if displayOn { darken(late: (late(2), late(4))) }
+            if displayOn { darken(late: (late(1.5), late(1.5))) }
             pass(step.seed == 0 ? 1 : dice.between(0.05, 2.5))
             guard failure == nil else { break }
             asleep = true; slept = true
@@ -336,7 +334,7 @@ private struct Plan {
             tell("the Mac wakes with nobody there, display \(lit ? "on" : "off"), then sleeps again")
             wake(lit: lit, late: (late(1.5), late(1.5), late(1.8)))
             pass(step.seed == 0 ? 20 : dice.between(0.5, 90))
-            if lit { darken(late: (late(0.3), late(1))) }
+            if lit { darken(late: (late(0.3), late(1.5))) }
             pass(0.5)
             asleep = true; slept = true
             look()
@@ -483,7 +481,7 @@ private struct Plan {
     }
     private func lockScreen(late: Double) {
         guard !locked else { return }
-        locked = true; lockedByPerson = true
+        locked = true; lockedByPerson = .must
         notify(.locked, late: late)
         look()
     }
@@ -526,7 +524,7 @@ private struct Plan {
     }
     private func turnOn(_ dice: inout Dice, prompt: Bool, lockedAfter: Bool) {
         on = true; asleep = false; otherUser = false; locked = lockedAfter; lighten(); boot += 1; darkFor = 0; wokeAt = clock
-        lockedByPerson = lockedAfter; slept = false; carried = []; awaited = []
+        lockedByPerson = lockedAfter ? .must : .no; slept = false; carried = []; awaited = []
         let opens = prompt ? [] : (0..<Plan.apps.count).filter { _ in dice.below(3) == 0 }
         tell("turns the Mac on\(lockedAfter ? ", it signs in by itself and locks" : "")\(opens.isEmpty ? "" : ", " + opens.map { Plan.apps[$0] }.joined(separator: " and ") + " open at login")")
         for app in opens {
@@ -573,12 +571,11 @@ private struct Plan {
         tally.returns += 1
         // The display being dark for a minute counts as a wake; around a minute either is right.
         carry(.woke, slept || darkFor >= 70 && !usedByOther ? .must : darkFor >= 50 ? .may : .no)
-        carry(.unlocked, lockedByPerson ? .must : .no)
+        carry(.unlocked, lockedByPerson)
         let events = carried
-        slept = false; darkFor = 0; lockedByPerson = false; carried = []; usedByOther = false
+        slept = false; darkFor = 0; lockedByPerson = .no; carried = []; usedByOther = false
         guard running else { return }
         for (event, need) in events where need != .no {
-            awaited.removeAll { $0.event == event }
             // Two returns this close may count as one.
             let recent = handledAt.contains { $0.event == event && clock - $0.at < 20 }
             expect(event, must: need == .must && !recent, within: 8)
@@ -590,6 +587,7 @@ private struct Plan {
         else { carried.append((event, need)) }
     }
     private func expect(_ event: MacEvent, must: Bool, within seconds: Double) {
+        awaited.removeAll { $0.event == event }
         awaited.append(Awaited(event: event, must: must, deadline: uptime + seconds))
     }
 
@@ -667,6 +665,8 @@ private struct Plan {
         }
     }
     private func note(_ change: ReturnTracker.Change) {
+        if change != .woke { noticeSleep() }
+        else if asleepFor - sleepNoticed <= 1 { return }
         if change == .woke { sleepNoticed = asleepFor }
         report(tracker.note(change, at: clock))
     }
@@ -694,6 +694,7 @@ private struct Plan {
         guard !opened.isEmpty else { return }
         opening.formUnion(opened)
         after(1, launch: launch) {
+            self.noticeSleep()
             self.opening.subtract(opened)
             self.report(opened.sorted().map { .openedApp(id: $0) })
         }
@@ -708,6 +709,9 @@ private struct Plan {
     private func launchTockpin() {
         let before = (rows: reminders.rows, running: timeline.running, history: timeline.history)
         launch += 1; running = true; launchedAt = uptime; ticks = true
+        // What began before Tockpin opened may or may not count.
+        if lockedByPerson == .must && otherUser { lockedByPerson = .may }
+        if !displayOn { usedByOther = true }
         slept = false; darkFor = 0; carried = []; awaited = []; handledAt = []; heardBack = there ? clock : nil
         displayed = nil; if !bannersOn { posted = [] }
         reminders = EventReminders(url: folder.appendingPathComponent("event-reminders.json"))
