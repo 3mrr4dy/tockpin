@@ -3,7 +3,7 @@ import Foundation
 /// Plays long random stretches of somebody's days against the real return, reminder and timer rules, with a
 /// virtual clock. What the person should notice is worked out here from what truly happened to the Mac, never
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
-func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1000...9000) } }
+func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 8000...17000) } }
 
 /// For a wider search, use more seeds. A life takes about 35 ms.
 @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) {
@@ -646,6 +646,8 @@ private struct Plan {
         awaited.removeAll { $0.deadline < uptime && !$0.must }
         guard there else { return }
         for (id, timer) in timers where timer.seenAt == nil && (timer.isDue || timer.due <= wall) {
+            // For 30 s after a login its app may still open by itself and start it again.
+            if clock < loginEnds + 5, let i = owner(of: id), mine[i].row.trigger.event.isApp { continue }
             let since = max(timer.isDue ? timer.dueSince : uptime - (wall - timer.due), thereUptime, launchedAt, progressAt)
             if uptime - since > 25 { return fail("alert never shown", "\(timer.title) is due and nothing shows it\(shownNow.contains(id) ? " although it is up" : "")") }
         }
