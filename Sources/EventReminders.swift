@@ -98,8 +98,8 @@ import Foundation
     /// due unanswered makes way, and if nobody saw its alert, it doesn't use up the day either.
     func starts(_ row: EventReminder, at now: Date) -> Bool {
         guard row.isOn else { return false }
-        guard let last = row.lastTimer.flatMap(timer) else { return true }
-        guard last.isDue(at: now), row.delay == 0 else { return false }
+        guard let last = row.lastTimer.flatMap(timer) else { return row.mayStart(at: now) }
+        guard last.isDue(at: now) else { return false }
         if let started = row.lastStarted, (0..<Self.sameReturn).contains(now.timeIntervalSince(started)) { return false }
         return row.lastShown == nil || row.mayStart(at: now)
     }

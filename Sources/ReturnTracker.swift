@@ -107,7 +107,7 @@ struct ReturnTracker {
 /// Tells an app that opens from one that was already open.
 struct OpenApps {
     /// One that is back this soon relaunched itself, for example after an update.
-    static let relaunching = 0.0
+    static let relaunching = 10.0
     private(set) var ids: Set<String>
     private var closedAt: [String: TimeInterval] = [:]
     init(ids: Set<String>) { self.ids = ids }
