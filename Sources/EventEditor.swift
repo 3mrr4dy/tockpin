@@ -316,9 +316,9 @@ struct EventEditor: View {
     }
 
     private func save() { if draft.save(to: reminders) { dismiss() } }
-    /// Return while Save is off goes to what it's waiting for.
+    /// A field keeps its Return from the Save button. While Save is off, it goes to what that's waiting for.
     private func submit() {
-        guard !draft.canSave else { return }
+        if draft.canSave { return save() }
         draft.touched = true
         draft.announceMissing()
         if !draft.hasTitle { focus = .title } else if draft.delay == nil { focus = .time }

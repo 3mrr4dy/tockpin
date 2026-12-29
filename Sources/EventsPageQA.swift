@@ -95,12 +95,12 @@ extension Desktop {
             }
             writes = 0
             pressReturn()
+            check(writes == 1, "Return in the \(place) saves once")
             // Again before the sheet is gone.
             pressReturn()
             check(wait { sheet == nil }, "Return in the \(place) saves and closes the sheet")
             spin(0.3)
             let added = eventReminders.rows.dropFirst(before)
-            print("INFO Return in the \(place), twice: \(writes) writes, \(added.count) added")
             check(added.count == 1 && added.first?.title == "Return in \(place)" && added.first?.delay == (fromTime ? 90 : 0),
                   "Return in the \(place) adds exactly one reminder")
             ui.draft = nil
@@ -119,7 +119,22 @@ extension Desktop {
         eventReminders.error = "Could not save"
         draft.failToSave()
         spin(0.1)
-        if let sheet { press("\u{1b}", code: 53, in: sheet) }
+        if let sheet {
+            print("INFO sheet key \(sheet.isKeyWindow), app active \(NSApp.isActive), first responder \(sheet.firstResponder?.className ?? "none")")
+            press("\u{1b}", code: 53, in: sheet)
+        }
+        spin(1)
+        if let sheet {
+            print("INFO Esc through the window left the sheet, error \(eventReminders.error ?? "none")")
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                            isARepeat: false, keyCode: 53) {
+                print("INFO as a key equivalent: \(sheet.performKeyEquivalent(with: event))")
+                spin(1)
+                print("INFO sheet still there: \(appWindows.settings?.attachedSheet != nil)")
+                if appWindows.settings?.attachedSheet != nil { NSApp.sendEvent(event); spin(1); print("INFO after the app got it: \(appWindows.settings?.attachedSheet != nil)") }
+            }
+        }
         check(wait { sheet == nil } && eventReminders.error == nil && eventReminders.rows == before, "Cancel takes a failed save's message with it")
         ui.draft = nil
 
