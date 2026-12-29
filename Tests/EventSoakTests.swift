@@ -775,7 +775,7 @@ private struct Plan {
         guard failure == nil else { return }
         let due = timeline.pending
         let held = Set(due.map(\.id).filter { id in reminders.reminder(startedBy: id).map { isComing($0.trigger.event) && reminders.starts($0, at: date) } == true })
-        if !held.isSubset(of: self.held) { after(ReturnTracker.settling, launch: launch) { self.settle() } }
+        if !held.isSubset(of: self.held) { after(ReturnTracker.settling, launch: launch) { if self.tracker.settlesAt == nil { self.settle() } } }
         self.held = held
         posted.formIntersection(due.map(\.id))
         if bannersOn {
