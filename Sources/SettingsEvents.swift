@@ -40,7 +40,7 @@ struct EventSettings: View {
                         Text("Reminders that start by themselves").font(.system(size: 14, weight: .semibold))
                             .accessibilityAddTraits(.isHeader)
                         SettingsHint("When you open an app, or when you turn on, wake or unlock this Mac." +
-                                     (reminders.rows.isEmpty ? " Start with one of these, or add your own." : ""))
+                                     (reminders.rows.isEmpty ? "\nStart with one of these, or add your own." : ""))
                             .padding(.top, 4).padding(.bottom, 7)
                         if reminders.rows.isEmpty {
                             ForEach(Self.suggestions, id: \.0.id) { suggestion($0, $1) }
@@ -72,7 +72,7 @@ struct EventSettings: View {
             Button("Cancel", role: .cancel) {}
         } message: { row in
             if case .counting(let due) = reminders.status(of: row, now: now) {
-                Text("It won’t start again, and the timer it started, due \(EventState.day(due, now)), stops.")
+                Text("It won’t start again. The timer it started, due \(EventState.day(due, now)), stops too.")
             } else { Text("It won’t start again.") }
         }
         .onAppear { ui.fit = .exactly; now = Date(); s.checkLaunchAtLogin() }
@@ -147,11 +147,11 @@ struct EventSettings: View {
                 Text(state.line).foregroundStyle(state.isProblem ? .primary : .secondary).fixedSize()
             }.opacity(link ? 0 : 1).accessibilityHidden(link)
             if state.needsLogin {
-                let label = Text("Turn On").fixedSize().frame(height: 20).contentShape(Rectangle())
+                let label = Text("Turn On").fixedSize().frame(height: 21).contentShape(Rectangle())
                 Group {
                     if link { Button { s.setLaunchAtLogin(true) } label: { label }.buttonStyle(.link).accessibilityLabel("Turn on Launch at login") }
                     else { label.hidden() }
-                }.padding(.leading, 8).padding(.vertical, -2.5)
+                }.padding(.leading, 8).padding(.vertical, -3)
             }
         }.font(.system(size: 12)).lineLimit(1)
     }
