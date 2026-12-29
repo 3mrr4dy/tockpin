@@ -783,6 +783,7 @@ private struct Plan {
         if unsaved { changeTimers { _ in } }
         reminders.retrySave()
         confirmSeen()
+        if let displayed { timers[displayed]?.hiddenAt = clock }
         running = false; awaited = []; carried = []; displayed = nil
     }
 
