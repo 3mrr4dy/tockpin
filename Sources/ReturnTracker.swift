@@ -11,7 +11,7 @@ struct ReturnTracker {
     /// The same event again this soon is the same return.
     static let repeated = 10.0
     /// Displays that were off at least this long count like a Mac that slept.
-    static let shortestBreak = 600.0
+    static let shortestBreak = 60.0
     /// How often the displays are read again while they are off although nothing said so.
     static let rechecking = 5.0
 

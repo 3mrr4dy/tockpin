@@ -288,6 +288,8 @@ import CoreGraphics
         try runWidgetTests()
         try runConnectTests()
         try runUpdatesTests()
+        try runEventTests()
+        try runReturnTests()
         try runEventSoakTests()
     }
 }
