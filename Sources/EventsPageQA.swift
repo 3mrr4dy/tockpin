@@ -119,23 +119,9 @@ extension Desktop {
         eventReminders.error = "Could not save"
         draft.failToSave()
         spin(0.1)
-        if let sheet {
-            print("INFO sheet key \(sheet.isKeyWindow), app active \(NSApp.isActive), first responder \(sheet.firstResponder?.className ?? "none")")
-            press("\u{1b}", code: 53, in: sheet)
-        }
-        spin(1)
-        if let sheet {
-            print("INFO Esc through the window left the sheet, error \(eventReminders.error ?? "none")")
-            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                            windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-                                            isARepeat: false, keyCode: 53) {
-                print("INFO as a key equivalent: \(sheet.performKeyEquivalent(with: event))")
-                spin(1)
-                print("INFO sheet still there: \(appWindows.settings?.attachedSheet != nil)")
-                if appWindows.settings?.attachedSheet != nil { NSApp.sendEvent(event); spin(1); print("INFO after the app got it: \(appWindows.settings?.attachedSheet != nil)") }
-            }
-        }
-        check(wait { sheet == nil } && eventReminders.error == nil && eventReminders.rows == before, "Cancel takes a failed save's message with it")
+        if let sheet { press("\u{1b}", code: 53, in: sheet) }
+        check(wait { sheet == nil } && eventReminders.rows == before, "Esc closes the sheet and saves nothing")
+        check(wait { eventReminders.error == nil }, "a failed save's message goes away with the sheet")
         ui.draft = nil
 
         draft = open(.app)

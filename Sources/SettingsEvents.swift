@@ -73,7 +73,11 @@ struct EventSettings: View {
             // One about the open sheet is in the sheet.
             if ui.draft?.couldNotSave != true, let error = reminders.error { SettingsError(text: error) { reminders.error = nil } }
         }
-        .sheet(item: $ui.draft) { draft in
+        // Esc can close the sheet without pressing Cancel, so what a cancel does is here.
+        .sheet(item: Binding(get: { ui.draft }, set: { draft in
+            if draft == nil { ui.draft?.giveUp(reminders) }
+            ui.draft = draft
+        })) { draft in
             EventEditor(draft: draft, reminders: reminders, s: s, launchAtLogin: launchAtLogin)
         }
         .alert("Delete “\(EntryText.isolated(MenuContent.shortened(ui.deleting?.title ?? "", to: 60)))”?",

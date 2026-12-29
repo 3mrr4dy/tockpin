@@ -288,7 +288,7 @@ struct EventEditor: View {
             HStack(spacing: 8) {
                 SettingsHint(draft.touched ? draft.missing ?? "" : "")
                 Spacer(minLength: 8)
-                Button("Cancel", role: .cancel) { draft.giveUp(reminders); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(!draft.canSave)
             }.padding(.top, 10)
         }
