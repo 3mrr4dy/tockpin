@@ -99,7 +99,7 @@ struct EventSettings: View {
             HStack(spacing: 12) {
                 EventIcon(trigger: row.trigger).frame(width: 24)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(row.title).foregroundStyle(Color.tockpinBlue)
+                    Text(row.title).foregroundStyle(Color(nsColor: .linkColor))
                     Text(words).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }.frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
