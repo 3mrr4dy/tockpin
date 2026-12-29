@@ -6,6 +6,7 @@ extension Color {
 
 struct SettingsPage<Content: View>: View {
     var top: CGFloat = 22
+    var bottom: CGFloat = 24
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -14,7 +15,7 @@ struct SettingsPage<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 35)
                 .padding(.top, top)
-                .padding(.bottom, 24)
+                .padding(.bottom, bottom)
         }
         .font(.system(size: 13))
         .toggleStyle(.switch)

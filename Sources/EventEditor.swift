@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 
     /// The saved reminder being edited, if there is one.
     let original: EventReminder?
+    /// The same for every try, so a second Return while the sheet closes can't add it twice.
+    private let newID = UUID()
     @Published var title = ""
     /// Changing the side of a field that is being edited ends the editing, so this waits for the focus to leave.
     @Published private(set) var titleOnRight = false
@@ -49,10 +51,16 @@ import UniformTypeIdentifiers
         case .unlocks: when = .unlocks
         }
         waits = row.delay > 0
-        if waits { time = row.delay < 1000 ? String(row.delay) : "\(row.delay / 60)h \(row.delay % 60)m" }
+        if waits { time = Self.typed(row.delay) }
         frequency = row.frequency
         pickedFrequency = !isNew
         titleOnRight = EntryText.readsRightToLeft(title)
+    }
+
+    /// The way the hint under the field teaches it.
+    private static func typed(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        return h == 0 ? "\(m)" : m == 0 ? "\(h)h" : "\(h)h \(m)m"
     }
 
     func settleTitleSide() { titleOnRight = EntryText.readsRightToLeft(title) }
@@ -87,7 +95,7 @@ import UniformTypeIdentifiers
 
     private var row: EventReminder? {
         guard hasTitle, let trigger, let delay else { return nil }
-        var row = original ?? EventReminder(title: title, trigger: trigger)
+        var row = original ?? EventReminder(id: newID, title: title, trigger: trigger)
         row.title = title; row.trigger = trigger; row.delay = delay; row.frequency = frequency
         return row
     }
@@ -106,7 +114,24 @@ import UniformTypeIdentifiers
     func save(to reminders: EventReminders) -> Bool {
         guard let row else { return false }
         couldNotSave = !reminders.save(row)
+        if couldNotSave, let error = reminders.error { Self.announce(error) }
         return !couldNotSave
+    }
+
+    /// The message was about a reminder that is given up now. One about reminders that still wait to be written stays.
+    func giveUp(_ reminders: EventReminders) {
+        if couldNotSave && !reminders.unsaved { reminders.error = nil }
+    }
+
+    /// VoiceOver says it even while the focus moves.
+    private static func announce(_ text: String) {
+        var text = AttributedString(text)
+        text.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(text).post()
+    }
+    static let timeHint = "From 1 minute to 23h 59m, like 45 or 1h 30m."
+    func announceMissing() {
+        if let text = missing ?? (delay == nil ? Self.timeHint : nil) { Self.announce(text) }
     }
 
     /// For a screenshot.
@@ -114,15 +139,17 @@ import UniformTypeIdentifiers
 
     /// What the person can change here.
     var choicesMade: [String] { [title, when.rawValue, app?.id ?? "", String(waits), time, frequency.rawValue] }
-    var hintIsProblem: Bool { when == .app && appNote != nil || when == .startsUp && loginNote != nil }
+    private var appIsGone: Bool { app.map { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) == nil } ?? false }
+    var hintIsProblem: Bool { when == .app && (appNote != nil || appIsGone) || when == .startsUp && loginNote != nil }
 
     /// What the chosen event needs explained, or what's wrong with it.
     func hint(launchesAtLogin: Bool) -> String {
         switch when {
         case .app:
             if let appNote { return appNote }
+            if let app, appIsGone { return "\(EntryText.isolated(app.name)) isn’t on this Mac. Choose another app, or install it again." }
             guard let app, running.contains(where: { $0.id == app.id }) else { return "Counts when the app opens, not when you switch to it." }
-            return "\(EntryText.isolated(app.name)) is open now. Quit it with ⌘Q, not just its window, and this starts the next time you open it."
+            return "\(EntryText.isolated(app.name)) is open now, so this starts the next time you open it. Closing its window isn’t enough: quit it with ⌘Q."
         case .startsUp:
             return loginNote ?? "Only after a shutdown or restart\(launchesAtLogin ? "" : ", and only if Tockpin launches at login"). For opening the lid, choose “\(When.wakes.rawValue)”."
         case .wakes: return "Opening the lid counts, and so does the screen turning back on. If this Mac is locked, it counts once you unlock it."
@@ -141,6 +168,7 @@ import UniformTypeIdentifiers
         s.setLaunchAtLogin(on)
         loginNote = s.launchAtLogin == on ? nil : s.error
         s.error = before
+        if let loginNote { Self.announce(loginNote) }
     }
 
     // MARK: Choosing an app
@@ -164,11 +192,13 @@ import UniformTypeIdentifiers
     }
 
     func choose(id: String?, name: String) {
-        guard let id else { appNote = "macOS can’t identify \(EntryText.isolated(name)), so Tockpin can’t tell when it opens. Choose another app."; return }
-        guard id != Bundle.main.bundleIdentifier else { appNote = "Tockpin can’t wait for itself. Choose another app."; return }
+        guard let id else { return refuse("macOS can’t identify \(EntryText.isolated(name)), so Tockpin can’t tell when it opens. Choose another app.") }
+        guard id != Bundle.main.bundleIdentifier else { return refuse("Tockpin can’t wait for itself. Choose another app.") }
         app = App(id: id, name: name)
         appNote = nil
     }
+
+    private func refuse(_ note: String) { appNote = note; Self.announce(note) }
 
     func browse() {
         let panel = NSOpenPanel()
@@ -237,7 +267,7 @@ struct EventEditor: View {
                     VStack(alignment: .leading, spacing: 12) {
                         if draft.waits {
                             line("How long after") { time }.padding(.top, 12).transition(fade)
-                            hint("From 1 minute to 23h 59m, like 45 or 1h 30m.", isProblem: draft.delay == nil).transition(fade)
+                            hint(EventDraft.timeHint, isProblem: draft.delay == nil).transition(fade)
                         }
                     }
                 }
@@ -286,9 +316,11 @@ struct EventEditor: View {
     }
 
     private func save() { if draft.save(to: reminders) { dismiss() } }
-    /// Return while Save is off goes to what it's waiting for.
+    /// A field keeps its Return from the Save button. While Save is off, it goes to what that's waiting for.
     private func submit() {
+        if draft.canSave { return save() }
         draft.touched = true
+        draft.announceMissing()
         if !draft.hasTitle { focus = .title } else if draft.delay == nil { focus = .time }
     }
 
@@ -314,7 +346,7 @@ struct EventEditor: View {
             .multilineTextAlignment(.center).monospacedDigit()
             .modifier(EventField(editing: focus == .time, isWrong: draft.delay == nil))
             .focused($focus, equals: .time)
-            .accessibilityHint("From 1 minute to 23h 59m, like 45 or 1h 30m")
+            .accessibilityHint(EventDraft.timeHint)
             .onSubmit(submit)
             Text("min").opacity(draft.time.allSatisfy(\.isNumber) ? 1 : 0).accessibilityHidden(true)
         }.frame(width: (Self.column - 1) / 2)

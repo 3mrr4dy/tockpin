@@ -66,6 +66,14 @@ extension Desktop {
         case "events-edit":
             addRows()
             EventsUI.shared.draft = EventDraft(eventReminders.rows[4])
+        case "events-edit-missing-app":
+            addRows()
+            EventsUI.shared.draft = EventDraft(eventReminders.rows[3])
+        case "events-eight", "events-eight-added":
+            addRows()
+            eventReminders.save(EventReminder(title: "Plan the day", trigger: .wakes, delay: 10))
+            let eighth = EventReminder(title: "Send the daily report", trigger: .unlocks, delay: 240, frequency: .oncePerDay)
+            if scene == "events-eight" { eventReminders.save(eighth) } else { later(1.5) { self.eventReminders.save(eighth) } }
         case "events-save-failed":
             draft.title = "Check the invoices"
             draft.when = .unlocks
