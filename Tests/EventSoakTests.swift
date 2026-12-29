@@ -5,9 +5,9 @@ import Foundation
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
 func runEventSoakTests() throws { MainActor.assumeIsolated {
     Life.noticesSleepFirst = true
-    let clean = runEventSoak(seeds: 1...3000)
+    let clean = runEventSoak(seeds: 10_001...17_000)
     Life.noticesSleepFirst = false
-    guard runEventSoak(seeds: 1...3000), clean else { fatalError("The event simulation failed") }
+    guard runEventSoak(seeds: 10_001...17_000), clean else { fatalError("The event simulation failed") }
 } }
 
 @discardableResult @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) -> Bool {
@@ -321,7 +321,7 @@ private struct Plan {
             tell("\(Plan.apps[app]) relaunches itself")
             quitApp(app, late: late(0.2))
             pass(step.seed == 0 ? 2 : dice.between(0.5, 7))
-            openApps.insert(app); openedAt[app] = clock; appsChanged(late: late(0.2))
+            openApps.insert(app); openedAt[app] = clock; appsChanged(late: late(0.2)); pass(0.3)
         case .lock:
             guard here else { break }
             tell("locks the screen")
