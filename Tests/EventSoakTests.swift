@@ -18,7 +18,7 @@ func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds:
     }
     for (kind, plans) in found.sorted(by: { $0.value.count > $1.value.count }) {
         print("SOAK FAIL \(kind) (\(plans.count) of \(seeds.count) runs)")
-        for plan in plans.sorted(by: { $0.steps.count < $1.steps.count }).prefix(examples) {
+        for plan in plans.sorted(by: { $0.steps.count < $1.steps.count }).prefix(1) {
             let plan = shortened(plan, failing: kind), life = Life(plan, telling: true)
             life.replay()
             print("  Shortest sequence from seed \(plan.seed):")
