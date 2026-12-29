@@ -3,7 +3,7 @@ import Foundation
 /// Plays long random stretches of somebody's days against the real return, reminder and timer rules, with a
 /// virtual clock. What the person should notice is worked out here from what truly happened to the Mac, never
 /// from the app's own state. A failure is cut down to the shortest sequence that still shows it.
-func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1...150) } }
+func runEventSoakTests() throws { MainActor.assumeIsolated { runEventSoak(seeds: 1000...9000) } }
 
 /// For a wider search, use more seeds. A life takes about 35 ms.
 @MainActor private func runEventSoak(seeds: ClosedRange<UInt64>, examples: Int = 3) {
