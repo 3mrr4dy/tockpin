@@ -44,7 +44,8 @@ struct SettingsRow<Content: View>: View {
 }
 
 struct SettingsRule: View {
-    var body: some View { Rectangle().fill(Color.primary.opacity(0.075)).frame(height: 1) }
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View { Rectangle().fill(Color.primary.opacity(contrast == .increased ? 0.3 : 0.075)).frame(height: 1) }
 }
 
 struct SettingsHint: View {
@@ -78,6 +79,7 @@ struct ChoiceStrip<Value: Hashable>: View {
     @Binding var selection: Value
     let choices: [(String, Value)]
     let width: CGFloat
+    @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ label: String, _ selection: Binding<Value>, _ choices: [(String, Value)], width: CGFloat) {
         self.label = label
@@ -105,6 +107,7 @@ struct ChoiceStrip<Value: Hashable>: View {
             }
         }.frame(width: width)
          .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+         .overlay { if contrast == .increased { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.6)).allowsHitTesting(false) } }
          .accessibilityElement(children: .contain)
          .accessibilityLabel(label)
     }
@@ -128,6 +131,8 @@ struct SettingsCheckboxStyle: ToggleStyle {
 }
 
 struct SettingsSwitchStyle: ToggleStyle {
+    @Environment(\.colorSchemeContrast) private var contrast
+
     func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
@@ -139,8 +144,11 @@ struct SettingsSwitchStyle: ToggleStyle {
                     Capsule()
                         .fill(configuration.isOn ? Color(red: 0.79, green: 0.91, blue: 1) : Color(white: 0.87))
                         .frame(width: 32, height: 20)
+                        .overlay { if contrast == .increased { Capsule().strokeBorder(Color.primary.opacity(0.6)) } }
                         .padding(.horizontal, 2)
-                }.contentShape(Capsule())
+                }
+                .overlay { if contrast == .increased { Capsule().strokeBorder(Color.primary.opacity(0.6)) } }
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityValue(configuration.isOn ? "On" : "Off")

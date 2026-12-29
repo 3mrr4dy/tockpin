@@ -112,8 +112,6 @@ import UniformTypeIdentifiers
     /// For a screenshot.
     func failToSave() { couldNotSave = true }
 
-    /// Everything that changes how tall the sheet is.
-    var shape: [String] { [when.rawValue, app?.id ?? "", appNote ?? "", loginNote ?? "", String(waits), String(couldNotSave)] }
     /// What the person can change here.
     var choicesMade: [String] { [title, when.rawValue, app?.id ?? "", String(waits), time, frequency.rawValue] }
     var hintIsProblem: Bool { when == .app && appNote != nil || when == .startsUp && loginNote != nil }
@@ -203,7 +201,8 @@ struct EventEditor: View {
     private static let column: CGFloat = 200
     private static let otherApp = "other"
 
-    private var motion: Animation? { s.animateWidget && !reduceMotion ? .easeInOut(duration: 0.2) : nil }
+    /// How long the sheet takes to grow or shrink. Nil when the person turned motion off.
+    private var motion: Double? { s.animateWidget && !reduceMotion ? 0.18 : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -217,22 +216,30 @@ struct EventEditor: View {
                         ForEach(EventDraft.When.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.labelsHidden().fillsWidth()
                 }
-                if draft.when == .app { line("App") { chooser } }
-                if draft.when == .startsUp && (draft.offersLogin || !launchAtLogin) {
-                    line("Launch at login") {
-                        SettingsSwitch("Launch at login", Binding(get: { launchAtLogin }, set: { draft.setLaunchAtLogin($0, s) }))
-                    }
+                SmoothHeight(duration: motion) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if draft.when == .app { line("App") { chooser }.transition(fade) }
+                        if draft.when == .startsUp && (draft.offersLogin || !launchAtLogin) {
+                            line("Launch at login") {
+                                SettingsSwitch("Launch at login", Binding(get: { launchAtLogin }, set: { draft.setLaunchAtLogin($0, s) }))
+                            }.transition(fade)
+                        }
+                        hint(draft.hint(launchesAtLogin: launchAtLogin), isProblem: draft.hintIsProblem)
+                    }.padding(.top, 12)
                 }
-                hint(draft.hint(launchesAtLogin: launchAtLogin), isProblem: draft.hintIsProblem)
             }
             SettingsRule()
             group {
                 line("Alert") {
                     ChoiceStrip("Alert", $draft.waits, [("Right away", false), ("Later", true)], width: Self.column)
                 }
-                if draft.waits {
-                    line("How long after") { time }
-                    hint("From 1 minute to 23h 59m, like 45 or 1h 30m.", isProblem: draft.delay == nil)
+                SmoothHeight(duration: motion) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if draft.waits {
+                            line("How long after") { time }.padding(.top, 12).transition(fade)
+                            hint("From 1 minute to 23h 59m, like 45 or 1h 30m.", isProblem: draft.delay == nil).transition(fade)
+                        }
+                    }
                 }
             }
             SettingsRule()
@@ -258,7 +265,6 @@ struct EventEditor: View {
         .font(.system(size: 13))
         .padding(20).frame(width: 420)
         .tint(Color.tockpinBlue)
-        .animation(motion, value: draft.shape)
         .onAppear { focus = .title; if !launchAtLogin { draft.offerLogin() } }
         .onChange(of: focus) { old, _ in if old == .title { draft.settleTitleSide(); draft.touched = true } }
         .onChange(of: draft.choicesMade) { _, _ in draft.touched = true }
@@ -267,8 +273,9 @@ struct EventEditor: View {
     }
 
     private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12, content: content).padding(.vertical, 12)
+        VStack(alignment: .leading, spacing: 0, content: content).padding(.vertical, 12)
     }
+    private var fade: AnyTransition { motion.map { .opacity.animation(.easeOut(duration: $0)) } ?? .identity }
     private func line<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         SettingsRow(title, height: 24) { content().frame(width: Self.column, alignment: .trailing) }
     }
@@ -307,6 +314,7 @@ struct EventEditor: View {
             .multilineTextAlignment(.center).monospacedDigit()
             .modifier(EventField(editing: focus == .time, isWrong: draft.delay == nil))
             .focused($focus, equals: .time)
+            .accessibilityHint("From 1 minute to 23h 59m, like 45 or 1h 30m")
             .onSubmit(submit)
             Text("min").opacity(draft.time.allSatisfy(\.isNumber) ? 1 : 0).accessibilityHidden(true)
         }.frame(width: (Self.column - 1) / 2)
@@ -354,6 +362,44 @@ private extension View {
     }
 }
 
+/// Slides what's below when its content gets taller or shorter. A sheet takes its final size at the start of a
+/// SwiftUI animation, so the height goes there in steps the sheet can follow.
+private struct SmoothHeight<Content: View>: View {
+    let duration: Double?
+    @ViewBuilder let content: Content
+    @StateObject private var steps = HeightSteps()
+
+    var body: some View {
+        content.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { steps.go(to: $0, over: duration) }
+            .frame(height: steps.height, alignment: .top)
+            .clipShape(Rectangle().inset(by: -3))
+    }
+}
+
+@MainActor private final class HeightSteps: ObservableObject {
+    /// Nil until the content has been measured.
+    @Published private(set) var height: CGFloat?
+    private var timer: Timer?
+
+    func go(to target: CGFloat, over duration: Double?) {
+        timer?.invalidate()
+        guard let from = height, let duration, from != target else { height = target; return }
+        let start = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                let t = min(1, (ProcessInfo.processInfo.systemUptime - start) / duration)
+                // Whole points keep the text sharp on the way.
+                self.height = t == 1 ? target : (from + (target - from) * t * t * (3 - 2 * t)).rounded()
+                if t == 1 { timer.invalidate() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+}
+
 /// The quick timers' field, for a sheet.
 private struct EventField: ViewModifier {
     let editing: Bool
@@ -364,7 +410,7 @@ private struct EventField: ViewModifier {
             .background(Color.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(isWrong ? Color.red : editing ? Color.tockpinBlue : Color.primary.opacity(contrast == .increased ? 0.5 : 0.08))
+                    .strokeBorder(isWrong ? Color.red : editing ? Color.tockpinBlue : Color.primary.opacity(contrast == .increased ? 0.6 : 0.08))
             }
     }
 }
