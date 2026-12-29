@@ -16,7 +16,7 @@ shoot() {
 for scene in widget timers timer-menu composer drag editor invalid late save-failed alert alert-task history upcoming welcome menu missed missed-list missed-before; do shoot "$scene" --scene=$scene; done
 for scene in entry-arabic entry-arabic-title entry-arabic-card entry-arabic-menu; do shoot "$scene" --scene=$scene -AppleLanguages "(ar)" -AppleLocale ar_EG; done
 for scene in entry-long entry-contrast entry-frosted; do shoot "$scene" --scene=$scene; done
-for scene in events-empty events-list events-add-app events-add-startup events-add-wake events-add-missing events-add-invalid events-edit events-save-failed events-delete events-menu events-menu-timer; do shoot "$scene" --scene=$scene; done
+for scene in events-empty events-list events-add-app events-add-startup events-add-wake events-add-missing events-add-invalid events-edit events-edit-missing-app events-eight events-eight-added events-save-failed events-delete events-menu events-menu-timer; do shoot "$scene" --scene=$scene; done
 # Nothing in an app can stand in for this setting, and not every Mac lets a script change it.
 if defaults write com.apple.universalaccess increaseContrast -bool true; then
   for scene in events-list events-add-invalid; do shoot "$scene-contrast" --scene=$scene; done

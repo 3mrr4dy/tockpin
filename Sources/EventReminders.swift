@@ -31,7 +31,7 @@ import Foundation
     /// The file holds something that couldn't be read. It is copied before the first change replaces it.
     private var mustKeepCopy = false
     /// `rows` holds something that could not be written yet.
-    private var unsaved = false
+    private(set) var unsaved = false
     private var saveFailure: String?
 
     /// Without a file the reminders are kept in memory only.

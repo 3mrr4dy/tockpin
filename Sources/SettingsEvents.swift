@@ -25,6 +25,8 @@ struct EventSettings: View {
     @State private var now = Date()
 
     @State private var pointedAt: UUID?
+    /// How tall the list is. The button follows it, and stays in sight when the list is taller than the window.
+    @State private var listHeight: CGFloat?
 
     private static let suggestions = [
         (EventReminder(title: "Review messages", trigger: .startsUp, delay: 30), "30 min after I turn on this Mac"),
@@ -35,7 +37,7 @@ struct EventSettings: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { list in
-                SettingsPage(top: 28) {
+                SettingsPage(top: 28, bottom: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Reminders that start by themselves").font(.system(size: 14, weight: .semibold))
                             .accessibilityAddTraits(.isHeader)
@@ -46,21 +48,30 @@ struct EventSettings: View {
                             ForEach(Self.suggestions, id: \.0.id) { suggestion($0, $1) }
                         } else {
                             ForEach(reminders.rows) { row in
-                                reminder(row)
-                                SettingsRule()
+                                VStack(spacing: 0) {
+                                    if row.id != reminders.rows.first?.id { SettingsRule() }
+                                    reminder(row)
+                                }
                             }
                         }
-                        Button("Add Reminder…") { ui.draft = EventDraft() }.padding(.top, 16)
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fitWindow(to: $0) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0; fitWindow(to: $0) }
                 }
+                .frame(maxHeight: listHeight.map { 28 + $0 })
                 .onChange(of: reminders.rows.map(\.id)) { old, new in
-                    guard new.count > old.count else { return }
+                    guard new.count > old.count, let added = new.last else { return }
                     ui.fit = .growing
-                    list.scrollTo(new.last)
+                    // Once the window has grown and laid the new row out.
+                    DispatchQueue.main.async { DispatchQueue.main.async { list.scrollTo(added, anchor: .bottom) } }
                 }
-            }
-            if let error = reminders.error { SettingsError(text: error) { reminders.error = nil } }
+            }.layoutPriority(1)
+            VStack(alignment: .leading, spacing: 16) {
+                SettingsRule().opacity(reminders.rows.isEmpty ? 0 : 1)
+                Button("Add Reminder…") { ui.draft = EventDraft() }.frame(height: 24)
+            }.font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 35).padding(.bottom, 24)
+            Spacer(minLength: 0)
+            // One about the open sheet is in the sheet.
+            if ui.draft?.couldNotSave != true, let error = reminders.error { SettingsError(text: error) { reminders.error = nil } }
         }
         .sheet(item: $ui.draft) { draft in
             EventEditor(draft: draft, reminders: reminders, s: s, launchAtLogin: launchAtLogin)
@@ -86,7 +97,7 @@ struct EventSettings: View {
     }
 
     private func fitWindow(to content: CGFloat) {
-        ui.pageHeight = 83 + 28 + content + 24
+        ui.pageHeight = 83 + 28 + content + 65
         guard let fit = ui.fit else { return }
         ui.fit = nil
         // The window can't change its size while it is laying out this page.
@@ -183,17 +194,18 @@ struct EventSettings: View {
         if needsLogin { problem = "Needs Launch at login" }
         switch status {
         case .neverStarted:
-            rest = "Hasn’t started yet." + (app?.isOpen == true ? " \(app?.name ?? "") is open now, so it starts the next time you open it." : "")
+            rest = "Hasn’t started yet." + (row.isOn && app?.isOpen == true ? " \(app?.name ?? "") is open now, so it starts the next time you open it." : "")
         case .counting(let due): progress = "Alerts \(Self.day(due, now))"
         case .waiting(let due): progress = "Waiting for you since \(Self.day(due, now, at: ""))"
-        case .doneToday(let date): rest = "Started today \(Self.day(date, now)). It can start again tomorrow."
+        case .doneToday(let date): rest = "Started today \(Self.day(date, now))." + (row.isOn ? " It can start again tomorrow." : "")
         case .last(let date): rest = "Last started \(Self.day(date, now))."
         }
         isProblem = row.isOn && problem != nil
         line = row.isOn ? problem ?? progress ?? timing : timing
-        let parts = ["\(row.triggerText)  ·  \(timing)", row.isOn ? problem.map { $0 + "." } : nil, progress.map { $0 + "." }, rest].compactMap { $0 }
-        tooltip = ([row.title] + parts).joined(separator: "\n")
-        spoken = ([row.title] + parts).joined(separator: ", ")
+        let notes = [row.isOn ? problem.map { $0 + "." } : nil, progress.map { $0 + "." }, rest].compactMap { $0 }
+        tooltip = ([row.title, "\(row.triggerText)  ·  \(timing)"] + notes).joined(separator: "\n")
+        spoken = ([row.title, row.triggerText, row.timingText, row.frequencyText + "."].joined(separator: ", ") + " " + notes.joined(separator: " "))
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// "at 9:42 AM", with the day once that isn't today.
